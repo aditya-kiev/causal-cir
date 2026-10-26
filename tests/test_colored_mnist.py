@@ -15,9 +15,11 @@ dataset per byte-identity assertion.
 
 import sys
 import hashlib
+import os
 from pathlib import Path
 
 import torch
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -32,6 +34,13 @@ REF_IMG_SHA256 = "8be567ede917ebb064bea20bac89620a724eb6911eacb8a2ecec57d075afe9
 N_SAMPLES = 20
 
 DATA_ROOT = str(Path(__file__).resolve().parent.parent / "data")
+
+# These are dataset-regression tests: each fresh instance materializes the
+# complete 60k-image cache. They are intentionally opt-in so the ordinary unit
+# suite is offline, bounded, and never turns a missing/local dataset into a
+# download or multi-minute test. CI/data-prep jobs set RUN_DATA_TESTS=1.
+if os.environ.get("RUN_DATA_TESTS") != "1":
+    pytest.skip("requires local MNIST cache; set RUN_DATA_TESTS=1", allow_module_level=True)
 
 
 def _combined_sha256(tensors):

@@ -10,3 +10,4 @@ tqdm>=4.62
 jsonargparse[signatures]>=4.17
 wandb>=0.12  # optional, for logging
 wilds>=1.2  # for Waterbirds
+pytest-timeout>=2.3

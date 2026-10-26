@@ -13,17 +13,8 @@ We follow the exact preprocessing from Sagawa et al.:
 Reference: https://wilds.stanford.edu/datasets/#waterbirds
 """
 
-import torch
 from torch.utils.data import Dataset
 from torchvision import transforms as T
-
-try:
-    from wilds import get_dataset
-    from wilds.common.data_loaders import get_train_loader, get_eval_loader
-except ImportError:
-    raise ImportError(
-        "Waterbirds requires the WILDS package. Install with: pip install wilds"
-    )
 
 
 def _waterbird_transform_train(resolution: int):
@@ -64,8 +55,16 @@ class WaterbirdsWrapper(Dataset):
         resolution: int = 224,
         dataset=None,
     ):
-        self._dataset = dataset if dataset is not None else get_dataset(
-            dataset="waterbirds", root_dir=root, download=True)
+        if dataset is None:
+            try:
+                from wilds import get_dataset
+            except ImportError as exc:
+                raise ImportError("Waterbirds requires the optional WILDS package.") from exc
+            # Downloading is an explicit data-preparation action, never an
+            # import-time side effect and never exercised by unit tests.
+            self._dataset = get_dataset(dataset="waterbirds", root_dir=root, download=False)
+        else:
+            self._dataset = dataset
         self._split = split
         self.resolution = resolution
         self._augment = augment
