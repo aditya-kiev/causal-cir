@@ -121,6 +121,21 @@ def test_hsic_exact_vs_rff_convergence():
     print("  PASSED\n")
 
 
+def test_data_driven_bandwidth_is_scale_invariant_and_handles_collapse():
+    """The None path is per-column, scale invariant, and numerically safe."""
+    R_indep = _make_data(128, 4, seed=7, correlated=False)
+    R_dep = _make_data(128, 4, seed=7, correlated=True)
+    for fn, kwargs in [(pairwise_hsic_exact, {}),
+                       (pairwise_hsic_rff, {"n_features": 1024})]:
+        independent = fn(R_indep, sigma=None, **kwargs)
+        dependent = fn(R_dep, sigma=None, **kwargs)
+        scaled = fn(10 * R_dep, sigma=None, **kwargs)
+        assert dependent > independent
+        assert torch.isclose(dependent, scaled, rtol=1e-3, atol=1e-5)
+        collapsed = torch.cat([R_dep, torch.zeros(128, 1)], dim=1)
+        assert torch.isfinite(fn(collapsed, sigma=None, **kwargs))
+
+
 def test_hsic_symmetry():
     """HSIC should be symmetric: HSIC(R,R) = 2*HSIC(R_cols) + diag terms.
     Just check that the function runs without error and returns a float."""
