@@ -7,10 +7,11 @@ indices against a reference captured from the ORIGINAL pre-cache code with
 seed=42, p_corr=0.9. If this test fails, experimental data (which image gets
 which spurious color) has changed and the cache is NOT safe to use.
 
-Note: each __getitem__ consumes the dataset RNG (one random() + a conditional
-randint), so the first-N-calls sequence is only reproducible from a fresh
-dataset. Tests below therefore use a single pass over indices on a fresh
-dataset per byte-identity assertion.
+The tint assignment is precomputed at construction in index order from a
+single seeded RNG (see data.colored_mnist.assign_spurious_labels), so the
+first-N-index sequence depends only on the seed — not on access order. Tests
+below still use a single forward pass over a fresh dataset per byte-identity
+assertion, matching how the reference was captured.
 """
 
 import sys
