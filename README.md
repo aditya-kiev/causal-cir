@@ -1,105 +1,76 @@
-# Conditional Independence Regularization (CIR) for Contrastive Representation Learning
+# Conditional Independence Regularization for Contrastive Representation Learning
 
-Codebase for the paper: *Conditional Independence Regularization (CIR) for Contrastive Representation Learning*.
+CIR adds pairwise HSIC on paired-view residual coordinates to NT-Xent.
+The default residual stack contains a view's deviation from the pair mean
+and its negative. The single-residual variant is available for comparison.
 
-## Reproducibility Protocol
+## Install
 
-### Environment
-```bash
-conda create -n cir python=3.10
-conda activate cir
-pip install -r requirements.txt
-python setup.py develop
-```
+Use Python 3.10 or newer. Install the appropriate PyTorch and torchvision
+builds for your hardware, then run
 
-### Dataset Setup
+~~~bash
+pip install -e ".[dev]"
+pip install -e ".[waterbirds]"
+pytest -q -m "not slow"
+~~~
 
-| Dataset | Source | Preprocessing |
-|---|---|---|
-| **Colored MNIST** | `torchvision.datasets.MNIST` | Grayscale → 3-channel repeat; apply color bias per class via `ColoredMNIST` wrapper. Default: label 0→red (p=0.9), label 1→green (p=0.9), rest flipped. |
-| **Waterbirds** | [WILDS](https://wilds.stanford.edu/) | Use `wilds.get_dataset('waterbirds')` with standard `confounder` and `target_name` splits. Train/val/test from official GroupDataset. |
+Waterbirds requires the optional WILDS package and locally prepared data.
+MNIST is downloaded on first use.
 
-- Colored MNIST does not require any download beyond torchvision MNIST.
-- Waterbirds requires: `pip install wilds`. The dataset will auto-download on first load.
+## Data and evaluation
 
-### Running Experiments
+The three synthetic benchmarks share a seeded frozen renderer. Paired views
+preserve causal parents and resample nuisance noise. The default nuisance
+distribution is unit-variance Laplace. ACS matches causal latents to
+representation coordinates using sensitivities over all latents. It averages
+the products of concentration and selectivity. Encoder and projection scores
+and calibration references are recorded at final evaluation. Chain scores
+also include propagated interventions.
 
-```bash
-# CIR on Colored MNIST
-python experiments/train.py --config config_cir_cmnist
+Colored MNIST uses ten fixed hues. Each image receives a seeded tint once.
+The training set is partitioned into training and held-out validation images.
+The test environments use correlated tints, independent uniform tints and
+opposite-class tints respectively. The probability of the class tint is
+p_corr + (1 - p_corr)/10. All encoder inputs use ImageNet normalization.
 
-# Ablation sweep
-python experiments/train_ablation.py --sweep hsic_lambda
+Waterbirds probes are trained on the training split and evaluated on the test
+split. Majority examples have label equal to background. Minority examples
+have different labels and backgrounds. Metrics include average and worst-group
+accuracy and the relative majority-to-minority accuracy drop.
 
-# Scaling test
-python experiments/scaling_test.py --backbone resnet50
-```
+ITG is 100 * (acc_corr - acc_interv) / max(acc_corr, 1e-8).
+The probe standardizes features using training statistics. Test data is
+reserved for evaluation. Model selection uses held-out two-view total loss.
 
-All results are logged to `outputs/{run_name}/`. Each run creates:
-- `checkpoints/` — best and latest model weights
-- `metrics.json` — per-epoch losses and diagnostics
-- `config.json` — frozen hyperparameters
-- `results.csv` (ablation only) — aggregated results across seeds
+## Commands
 
-### Diagnostics (run after training)
+~~~bash
+python experiments/train.py --config config_cir_scm_c --device cpu
+python experiments/run_table1.py --budget smoke --datasets scm_confounded --methods simclr cir --seeds 0 --output-dir outputs/smoke
+python experiments/run_table1.py --budget full --dry-run
+python experiments/run_table1.py --budget full
+python experiments/evaluate_checkpoint.py --run_dir outputs/RUN_NAME --rep encoder
+python experiments/make_tables.py --results-dir outputs/paper --out-dir paper/tables
+python experiments/plot_pareto.py --csv outputs/ablations/ablation.csv --output pareto.pdf
+~~~
 
-```bash
-# Axis-Wise Causal Sensitivity
-python diagnostics/acs.py --checkpoint path/to/checkpoint.pt --scm confounded
+The full matrix defaults to six methods, five datasets and seeds 0, 1, 2.
+Completed runs are skipped. Use separate output directories for different
+budgets. Results are aggregated per dataset with sample standard deviations
+over seeds. Table generation emits TODO cells when inputs are absent.
 
-# Interventional Transfer Gap
-python diagnostics/itg.py --checkpoint path/to/checkpoint.pt --dataset waterbirds
-```
+## Known deviations
 
-### Fixed Seeds
+Waterbirds uses 128-pixel inputs and ImageNet-pretrained ResNet-18 in the
+standard configuration. This reduced resolution limits compute. The CPU smoke
+checks use small CNNs and tiny budgets. No full experiment seeds have been
+run in this audit. The default lambda requires re-tuning after the bandwidth
+correction. The confounded pair overlaps the causal parents by default.
 
-Every training script seeds at three levels:
-1. Python `random.seed(seed)` and `np.random.seed(seed)`
-2. `torch.manual_seed(seed)` + `torch.cuda.manual_seed_all(seed)`
-3. `torch.use_deterministic_algorithms(True)` (GPU only, may require `torch.backends.cudnn.deterministic=True`)
+## Status
 
-See `experiments/train.py` → `set_seed(seed)`.
-
-### Reporting Results
-
-- Every table entry is the mean ± std over **3 seeds** (seeds 0, 1, 2).
-- No numbers in the paper originate from a single seed without explicit notation.
-- Baseline numbers are re-run in our environment using the same backbone and budget.
-
----
-
-## Repository Structure
-
-```
-causal-cir/
-├── data/               # Dataset classes and synthetic SCM generators
-│   ├── synthetic_scm.py   # 3 SCM benchmarks with intervention API
-│   ├── colored_mnist.py   # ColoredMNIST with configurable bias
-│   └── waterbirds.py      # Waterbirds wrapper
-├── models/             # Encoder, projection head, backbone factory
-│   ├── encoder.py         # SimCLR-style encoder (ResNet + projection)
-│   └── backbones.py       # ResNet-18, ResNet-50, tiny ViT
-├── losses/             # Loss functions
-│   ├── ntxent.py          # NT-Xent (normalized temperature-scaled)
-│   ├── hsic.py            # HSIC exact (biased V-stat) + RFF approximation
-│   └── cir.py             # CIR regularizer wrapper
-├── diagnostics/        # Evaluation protocols
-│   ├── acs.py             # Axis-Wise Causal Sensitivity
-│   └── itg.py             # Interventional Transfer Gap
-├── baselines/          # Re-implementations
-│   ├── simclr.py          # Vanilla SimCLR (baseline)
-│   ├── simclr_marginal.py # SimCLR + marginal HSIC on each view
-│   ├── barlow_twins.py    # Barlow Twins
-│   ├── vicreg.py          # VICReg
-│   └── circe.py           # CIRCE (Pogodin et al., 2023, ICLR Oral)
-├── experiments/        # Training scripts
-│   ├── configs.py         # Centralized hyperparameter configs
-│   ├── train.py           # Main training loop
-│   ├── train_ablation.py  # Ablation harness
-│   └── scaling_test.py    # Scaling to larger backbones
-├── notebooks/          # Analysis notebooks
-├── tests/              # Unit tests
-│   ├── test_hsic.py       # HSIC estimator correctness
-│   └── test_rff.py        # RFF convergence
-└── requirements.txt
-```
+Results are produced by run_table1.py and kept outside git. Previous results
+from identical views, incorrect bandwidths or mismatched environments are
+invalid for the corrected protocol. Smoke checks verify the pipeline only.
+See docs/AUDIT_FIXES.md and docs/smoke_test_report.md.
