@@ -18,7 +18,7 @@ def main():
     p.add_argument("--rep", choices=["encoder", "projection"], default="encoder")
     a = p.parse_args()
     root = Path(a.run_dir)
-    cfg = TrainConfig(**json.loads((root / "config.json").read_text(encoding="utf8-sig")))
+    cfg = TrainConfig(**json.loads((root / "config.json").read_text(encoding="utf-8-sig")))
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, _ = build_model_and_loss(cfg, device)
     path = root / "best.pt"
@@ -36,3 +36,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

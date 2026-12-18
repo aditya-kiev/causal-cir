@@ -58,7 +58,7 @@ def aggregate(output_dir, methods=None, datasets=None, seeds=None, allow_partial
                 for key in ALL_METRICS:
                     vals = [r[key] for r in group if key in r]
                     summary[key + "_mean"] = float(np.mean(vals)) if vals else None
-                    summary[key + "_std"] = float(np.std(vals, ddof=1)) if len(vals) > 1 else None
+                    summary[key + "_std"] = float(np.std(vals, ddof=1)) if len(vals) > 1 else float("nan") if vals else None
                 summaries.append(summary)
     write_csv(root / "results_by_dataset.csv", rows, ["method", "dataset", "seed"] + ALL_METRICS)
     fields = ["method", "dataset", "n_seeds"] + [k + "_" + s for k in ALL_METRICS for s in ("mean", "std")]
@@ -81,7 +81,10 @@ def run_table1(datasets=None, methods=None, seeds=None, output_dir="outputs/pape
                 seconds.extend(float(r["wall_seconds"]) for r in csv.DictReader(f))
         except (ValueError, KeyError):
             continue
-    print("Estimated GPU hours", (np.mean(seconds) * len(cells) * 200 / 3600) if seconds else "unknown")
+    epoch_total = sum((1 if budget == "smoke" else 10 if budget == "small"
+                       else get_config(_DATASET_CONFIGS[d]).epochs) for _, d, _ in cells)
+    print("Estimated GPU hours (historical epoch-time proxy)",
+          float(np.mean(seconds) * epoch_total / 3600) if seconds else "unknown")
     if dry_run:
         return
     failures = []
@@ -119,7 +122,7 @@ def run_table1(datasets=None, methods=None, seeds=None, output_dir="outputs/pape
             failures.append(dict(method=method, dataset=dataset, seed=seed, error=str(exc)))
             print("Failed", name, exc)
     write_csv(root / "failed_runs.csv", failures, ["method", "dataset", "seed", "error"])
-    return aggregate(root, methods, datasets, seeds, allow_partial or bool(failures))
+    return aggregate(root, methods, datasets, seeds, allow_partial)
 
 
 if __name__ == "__main__":
@@ -131,9 +134,10 @@ if __name__ == "__main__":
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--aggregate-only", action="store_true")
     p.add_argument("--allow-partial", action="store_true")
-    p.add_argument("--output-dir", default="outputs/paper")
+    p.add_argument("--output-dir")
     p.add_argument("--ckpt-root")
     a = p.parse_args()
+    a.output_dir = a.output_dir or ("outputs/paper" if a.budget == "full" else f"outputs/{a.budget}")
     if a.aggregate_only:
         aggregate(a.output_dir, a.methods, a.datasets, a.seeds, a.allow_partial)
     else:
