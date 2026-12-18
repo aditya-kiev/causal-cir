@@ -115,17 +115,19 @@ class ConfoundedSCM(_BaseSCM):
         self,
         causal_parents: List[int],
         confounded_pair: Tuple[int, int] = (0, 1),
+        confounder_noise_scale: float = 0.3,
         **kwargs,
     ):
         super().__init__(causal_parents, **kwargs)
         self._confounded_pair = confounded_pair
+        self._confounder_noise_scale = confounder_noise_scale
 
     def sample_prior(self, n: int) -> torch.Tensor:
         z = torch.randn(n, self.latent_dim)
         u = torch.randn(n)
         j, k = self._confounded_pair
-        z[:, j] = u + 0.3 * torch.randn(n)
-        z[:, k] = u + 0.3 * torch.randn(n)
+        z[:, j] = u + self._confounder_noise_scale * torch.randn(n)
+        z[:, k] = u + self._confounder_noise_scale * torch.randn(n)
         return z
 
 
@@ -137,4 +139,7 @@ def get_scm(name: str, **kwargs) -> _BaseSCM:
     }
     if name not in mapping:
         raise ValueError(f"Unknown SCM '{name}'. Options: {list(mapping.keys())}")
+    if name != "confounded":
+        kwargs.pop("confounded_pair", None)
+        kwargs.pop("confounder_noise_scale", None)
     return mapping[name](**kwargs)

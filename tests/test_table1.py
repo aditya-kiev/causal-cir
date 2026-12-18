@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from experiments.run_table1 import aggregate
+from experiments.run_table1 import METHODS, SEEDS, _DATASET_CONFIGS, aggregate
+
+
+def test_paper_matrix_defaults_have_75_cells():
+    assert len(METHODS) == 5
+    assert SEEDS == [0, 1, 2]
+    assert len(METHODS) * len(_DATASET_CONFIGS) * len(SEEDS) == 75
 
 
 def _metrics(root, name, corr, uncorr):

@@ -14,8 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from experiments.configs import TrainConfig, get_config
 from experiments.train import main as train_main, find_latest_ckpt, _collect_repro_meta
 
-METHODS = ["simclr", "simclr_marginal", "cir"]
-SEEDS = [0]
+METHODS = ["simclr", "simclr_marginal", "barlow_twins", "vicreg", "cir"]
+SEEDS = [0, 1, 2]
+QUICK_METHODS, QUICK_SEEDS = ["simclr", "simclr_marginal", "cir"], [0]
 _DATASET_CONFIGS = {
     "scm_independent": "config_cir_scm_a", "scm_causal_chain": "config_cir_scm_b",
     "scm_confounded": "config_cir_scm_c", "colored_mnist": "config_cir_cmnist",
@@ -122,11 +123,13 @@ def aggregate(output_dir, methods=None, datasets=None, seeds=None, allow_partial
     return rows, summaries, average_rows
 
 
-def run_table1(datasets=None, methods=None, seeds=None, output_dir="outputs/table1",
-               ckpt_root=None, allow_partial=False):
-    methods = methods or METHODS
-    seeds = seeds or SEEDS
+def run_table1(datasets=None, methods=None, seeds=None, output_dir="outputs/paper",
+               ckpt_root=None, quick=False, allow_partial=False):
+    methods = QUICK_METHODS if quick else (methods or METHODS)
+    seeds = QUICK_SEEDS if quick else (seeds or SEEDS)
     datasets = datasets or list(_DATASET_CONFIGS)
+    if quick:
+        output_dir = "outputs/quick"
     cells = [(m, d, s) for m in methods for d in datasets for s in seeds]
     print("Table 1 cells (" + str(len(cells)) + "):")
     for method, dataset, seed in cells:
@@ -138,7 +141,9 @@ def run_table1(datasets=None, methods=None, seeds=None, output_dir="outputs/tabl
             continue
         cfg = TrainConfig(**asdict(get_config(_DATASET_CONFIGS[dataset])))
         cfg.method, cfg.seed, cfg.num_seeds = method, seed, 1
-        cfg.run_name, cfg.output_dir = run_dir.name, output_dir
+        cfg.run_name, cfg.output_dir, cfg.plateau_early_stop = run_dir.name, output_dir, False
+        if quick:
+            cfg.epochs = min(cfg.epochs, 2)
         if ckpt_root is not None:
             cfg.ckpt_root = ckpt_root
         cfg.resume = bool(find_latest_ckpt(cfg, run_dir))
@@ -153,21 +158,24 @@ def run_table1(datasets=None, methods=None, seeds=None, output_dir="outputs/tabl
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run and aggregate the Table 1 matrix.")
+    parser.add_argument("--methods", nargs="+", choices=METHODS)
+    parser.add_argument("--seeds", nargs="+", type=int)
     parser.add_argument("--datasets", "--dataset", nargs="+", choices=list(_DATASET_CONFIGS))
-    parser.add_argument("--output-dir", "--output_dir", default="outputs/table1")
+    parser.add_argument("--output-dir", "--output_dir", default="outputs/paper")
     parser.add_argument("--ckpt-root")
     parser.add_argument("--aggregate-only", action="store_true")
+    parser.add_argument("--quick", action="store_true", help="Use the former 3-method, seed-0 2-epoch smoke matrix in outputs/quick.")
     parser.add_argument("--allow-partial", action="store_true")
     args = parser.parse_args()
-    methods = METHODS
-    seeds = SEEDS
-    output_dir = args.output_dir
+    methods = QUICK_METHODS if args.quick else (args.methods or METHODS)
+    seeds = QUICK_SEEDS if args.quick else (args.seeds or SEEDS)
+    output_dir = "outputs/quick" if args.quick else args.output_dir
     try:
         if args.aggregate_only:
             aggregate(output_dir, methods, args.datasets, seeds, args.allow_partial)
         else:
-            run_table1(args.datasets, methods, seeds, output_dir, args.ckpt_root,
-                       args.allow_partial)
+            run_table1(args.datasets, args.methods, args.seeds, output_dir, args.ckpt_root,
+                       args.quick, args.allow_partial)
     except RuntimeError as error:
         print("ERROR: " + str(error), file=sys.stderr)
         sys.exit(1)

@@ -15,6 +15,8 @@ class TrainConfig:
     data_root: str = "./data"
     scm_name: Optional[str] = None          # "independent" | "causal_chain" | "confounded"
     scm_causal_parents: List[int] = field(default_factory=lambda: [0, 1])
+    scm_confounded_pair: List[int] = field(default_factory=lambda: [0, 1])
+    scm_confounder_noise_scale: float = 0.3
     colored_mnist_p_corr: float = 0.9       # spurious correlation strength
 
     # Model
@@ -41,7 +43,7 @@ class TrainConfig:
     # Training
     epochs: int = 200
     batch_size: int = 256
-    lr: float = 3e-4                        # synthetic SCMs: 1e-3; real datasets: 1e-4 (override)
+    lr: float = 3e-4                        # paper: SCM and CMNIST 3e-4; Waterbirds overrides to 1e-4
     lr_schedule: str = "cosine"
     lr_warmup_epochs: int = 10
     seed: int = 0
@@ -72,7 +74,7 @@ class TrainConfig:
 
     # Plateau early stopping: stop if validation loss has not improved by more
     # than plateau_min_improve (relative) for plateau_patience epochs.
-    plateau_early_stop: bool = True
+    plateau_early_stop: bool = False         # paper runs use the fixed epoch budget
     plateau_patience: int = 15
     plateau_min_improve: float = 0.005       # 0.5%
 

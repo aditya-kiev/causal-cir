@@ -49,6 +49,10 @@ def set_seed(seed: int, deterministic: bool = True):
     if deterministic:
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
+        try:
+            torch.use_deterministic_algorithms(True, warn_only=True)
+        except Exception:
+            pass
 
 
 def _git_commit_hash() -> str:
@@ -66,8 +70,23 @@ def _git_commit_hash() -> str:
 
 def _collect_repro_meta(cfg) -> dict:
     """Collect reproducibility metadata for results logging."""
+    try:
+        import torchvision
+        torchvision_version = torchvision.__version__
+    except Exception:
+        torchvision_version = None
+    try:
+        import wilds
+        wilds_version = wilds.__version__
+    except Exception:
+        wilds_version = None
+    dirty = subprocess.run(
+        ["git", "diff", "--quiet"], cwd=Path(__file__).resolve().parent.parent,
+        timeout=5,
+    ).returncode != 0
     return {
         "git_commit": _git_commit_hash(),
+        "git_dirty": dirty,
         "torch_version": torch.__version__,
         "torch_cuda_available": torch.cuda.is_available(),
         "torch_cuda_version": torch.version.cuda if torch.version.cuda else None,
@@ -75,6 +94,8 @@ def _collect_repro_meta(cfg) -> dict:
                              if torch.cuda.is_available() else None),
         "python": sys.version.split()[0],
         "numpy": np.__version__,
+        "torchvision": torchvision_version,
+        "wilds": wilds_version,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "config": asdict(cfg),
     }
@@ -237,7 +258,9 @@ def build_dataloaders(cfg: TrainConfig):
         uncorr_loader = DataLoader(test_dataset, **eval_kwargs)
 
     elif cfg.dataset == "scm":
-        scm = get_scm(cfg.scm_name, causal_parents=cfg.scm_causal_parents)
+        scm = get_scm(cfg.scm_name, causal_parents=cfg.scm_causal_parents,
+                      confounded_pair=tuple(cfg.scm_confounded_pair),
+                      confounder_noise_scale=cfg.scm_confounder_noise_scale)
         scm_kwargs = {**train_kwargs, "num_workers": 0, "pin_memory": False}
         scm_eval_kwargs = {**scm_kwargs, "shuffle": False, "drop_last": False}
         train_dataset = SCMDataset(scm, size=cfg.batch_size * 3)
@@ -440,6 +463,7 @@ def main(cfg: TrainConfig):
     use_amp = bool(cfg.amp) and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda") if use_amp else None
 
+    run_started = time.time()
     # Reproducibility metadata (git hash, versions, full config)
     meta = _collect_repro_meta(cfg)
     with open(output_dir / "metadata.json", "w") as f:
@@ -478,6 +502,9 @@ def main(cfg: TrainConfig):
             print(f"Checkpoint already at epoch {start_epoch - 1} >= epochs={cfg.epochs}; nothing to train.")
             payload = dict(history)
             payload["meta"] = meta
+            payload["epochs_run"] = len(history.get("train_loss", []))
+            payload["early_stopped"] = bool(history.get("early_stop_epoch"))
+            payload["meta"]["wall_clock_seconds"] = time.time() - run_started
             with open(output_dir / "metrics.json", "w") as f:
                 json.dump(payload, f, indent=2)
             return
@@ -577,10 +604,21 @@ def main(cfg: TrainConfig):
             torch.save(ckpt_dict, latest_ckpt)
 
         payload = dict(history)
-        payload["meta"] = meta
+        payload["meta"] = {**meta, "wall_clock_seconds": time.time() - run_started}
+        payload["epochs_run"] = len(history["train_loss"])
+        payload["early_stopped"] = early_stopped
         with open(output_dir / "metrics.json", "w") as f:
             json.dump(payload, f, indent=2)
 
+    # Always refresh the final loss even when the epoch is not eval_every-aligned.
+    if history["train_loss"] and (not history["eval_loss"] or (epoch % cfg.eval_every)):
+        history["eval_loss"].append(evaluate(encoder, loss_fn, corr_loader, device, use_amp=use_amp))
+    payload = dict(history)
+    payload["meta"] = {**meta, "wall_clock_seconds": time.time() - run_started}
+    payload["epochs_run"] = len(history["train_loss"])
+    payload["early_stopped"] = early_stopped
+    with open(output_dir / "metrics.json", "w") as f:
+        json.dump(payload, f, indent=2)
     status = "early-stopped" if early_stopped else "complete"
     print(f"Training {status}. Results in {output_dir}")
 
