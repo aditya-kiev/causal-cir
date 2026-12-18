@@ -31,7 +31,8 @@ class Encoder(nn.Module):
     """SimCLR-style encoder: backbone + projection head.
 
     Args:
-        backbone_name: 'resnet18', 'resnet50', or 'tiny_vit'.
+        backbone_name: 'resnet18', 'resnet50', or 'small_cnn'
+            (legacy alias: 'tiny_vit').
         proj_hidden_dim: Hidden dim of projection MLP.
         proj_out_dim: Output dim of projection MLP.
         in_channels: Input image channels.
@@ -47,6 +48,7 @@ class Encoder(nn.Module):
         in_channels: int = 3,
         img_size: int = 32,
         pretrained: bool = False,
+        small_image_stem: bool = True,
     ):
         super().__init__()
         self.backbone, self._rep_dim = get_backbone(
@@ -54,6 +56,7 @@ class Encoder(nn.Module):
             in_channels=in_channels,
             img_size=img_size,
             pretrained=pretrained,
+            small_image_stem=small_image_stem,
         )
         self.projection = ProjectionHead(self._rep_dim, proj_hidden_dim, proj_out_dim)
 
