@@ -52,6 +52,7 @@ python experiments/run_table1.py --budget full --dry-run
 python experiments/run_table1.py --budget full
 python experiments/evaluate_checkpoint.py --run_dir outputs/RUN_NAME --rep encoder
 python experiments/make_tables.py --results-dir outputs/paper --out-dir paper/tables
+python experiments/train_ablation.py --config config_cir_cmnist --ladder --values 0.01,0.05 --seeds 0 1 2
 python experiments/plot_pareto.py --csv outputs/ablations/ablation.csv --output pareto.pdf
 ~~~
 
