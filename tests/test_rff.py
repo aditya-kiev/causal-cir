@@ -3,7 +3,7 @@
 Tests:
   1. RFF converges to exact HSIC as D increases.
   2. RFF correctly distinguishes independent vs. dependent coordinates.
-  3. RFF is symmetric in its inputs.
+  3. RFF is permutation-equivariant up to its Monte-Carlo error.
 """
 
 import sys
@@ -64,18 +64,48 @@ def test_rff_detects_dependence():
 
 
 def test_rff_symmetry():
-    """RFF HSIC should be the same for (R,R) regardless of column order."""
+    """Column-permutation behaviour of the pairwise HSIC estimators.
+
+    The EXACT estimator sums HSIC over all unordered coordinate pairs, so it
+    is bitwise invariant under a column permutation.
+
+    The RFF estimator draws an independent feature bank per column
+    (``W`` of shape (p, D)), so a permutation re-assigns those draws: at
+    finite D the value moves by the estimator's own Monte-Carlo noise, of
+    order D^{-1/2}. It must therefore agree with the permutation-invariant
+    exact value and with the permuted-column value *statistically*, not
+    bitwise. (Bitwise symmetry would require a single shared feature bank
+    across columns, which would change the RFF algebra — out of scope.)
+    """
     n, p = 64, 4
     sigma = 1.0
-    R = torch.randn(n, p)
+    gen = torch.Generator().manual_seed(0)
+    R = torch.randn(n, p, generator=gen)
+    perm = [2, 0, 3, 1]
 
-    val1 = pairwise_hsic_rff(R, sigma=sigma, n_features=100)
-    val2 = pairwise_hsic_rff(R[:, [2, 0, 3, 1]], sigma=sigma, n_features=100)
+    exact1 = pairwise_hsic_exact(R, sigma=sigma).item()
+    exact2 = pairwise_hsic_exact(R[:, perm], sigma=sigma).item()
+    assert exact1 == exact2, (
+        f"exact HSIC must be bitwise permutation invariant: {exact1} vs {exact2}"
+    )
 
-    diff = abs(val1.item() - val2.item())
-    print(f"  HSIC(original)={val1.item():.6f}  HSIC(shuffled)={val2.item():.6f}  diff={diff:.8f}")
-    assert diff < 1e-6, f"RFF not symmetric under column permutation: diff={diff:.8f}"
-    print("  PASSED: RFF is symmetric\n")
+    D = 1024
+    val1 = pairwise_hsic_rff(R, sigma=sigma, n_features=D).item()
+    val2 = pairwise_hsic_rff(R[:, perm], sigma=sigma, n_features=D).item()
+    # Deterministic for a fixed seed: same call, same features.
+    assert pairwise_hsic_rff(R, sigma=sigma, n_features=D).item() == val1
+
+    perm_diff = abs(val1 - val2) / max(abs(exact1), 1e-12)
+    approx_err = max(abs(val1 - exact1), abs(val2 - exact1)) / max(abs(exact1), 1e-12)
+    print(f"  exact={exact1:.6f}  rff(orig)={val1:.6f}  rff(perm)={val2:.6f}  "
+          f"perm_diff={perm_diff:.4f}  approx_err={approx_err:.4f}")
+    assert perm_diff < 0.05, (
+        f"RFF moved too far under column permutation (D={D}): {perm_diff:.4f}"
+    )
+    assert approx_err < 0.15, (
+        f"RFF does not track the exact value at D={D}: {approx_err:.4f}"
+    )
+    print("  PASSED: exact is permutation invariant, RFF agrees statistically\n")
 
 
 if __name__ == "__main__":

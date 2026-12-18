@@ -136,6 +136,69 @@ def test_data_driven_bandwidth_is_scale_invariant_and_handles_collapse():
         assert torch.isfinite(fn(collapsed, sigma=None, **kwargs))
 
 
+def test_per_column_sigma_single_column_scale_invariance():
+    """Scaling ONE column must leave the penalty unchanged (per-column sigma).
+
+    With a row-wise (p-dimensional) bandwidth, scaling a single column by
+    1000 changes the shared sigma and therefore the penalty. The per-column
+    heuristic must be invariant.
+    """
+    n, p = 256, 8
+    gen = torch.Generator().manual_seed(3)
+    R = torch.randn(n, p, generator=gen)
+    for fn, kwargs in [(pairwise_hsic_exact, {}),
+                       (pairwise_hsic_rff, {"n_features": 1024})]:
+        base = fn(R, sigma=None, **kwargs)
+        R_scaled = R.clone()
+        R_scaled[:, 3] = 1000.0 * R_scaled[:, 3]
+        changed = fn(R_scaled, sigma=None, **kwargs)
+        assert torch.isclose(base, changed, rtol=1e-3, atol=1e-6), (
+            f"penalty changed when scaling one column: {base.item()} vs {changed.item()}"
+        )
+
+
+def test_nonlinear_dependence_detected_by_per_column_hsic():
+    """Uncorrelated-but-dependent pairs must stand out in the HSIC penalty.
+
+    Construction: k independent pairs (x, x^2 - 1). Within a pair the two
+    columns are uncorrelated but dependent; across pairs everything is
+    independent. The dependent penalty must clearly exceed a shuffle null
+    (only the quadratic member of each pair is reshuffled, which preserves
+    every marginal). A row-wise bandwidth with a floor of 1.0 degenerates to
+    squared correlation and cannot separate the two.
+    """
+    n, k_pairs = 256, 16
+
+    def make(seed):
+        gen = torch.Generator().manual_seed(seed)
+        cols = []
+        for _ in range(k_pairs):
+            x = torch.randn(n, generator=gen)
+            cols.append(x)
+            cols.append(x.pow(2) - 1.0)
+        return torch.stack(cols, dim=1)
+
+    def shuffled(R, seed):
+        gen = torch.Generator().manual_seed(seed)
+        out = R.clone()
+        for j in range(1, R.shape[1], 2):
+            out[:, j] = R[torch.randperm(n, generator=gen), j]
+        return out
+
+    R_dep = make(21)
+    nulls = [shuffled(R_dep, 100 + s) for s in range(3)]
+
+    for fn, kwargs in [(pairwise_hsic_exact, {}),
+                       (pairwise_hsic_rff, {"n_features": 1024})]:
+        v_dep = fn(R_dep, sigma=None, **kwargs).item()
+        v_null = [fn(x, sigma=None, **kwargs).item() for x in nulls]
+        mean_null = sum(v_null) / len(v_null)
+        assert v_dep > 1.7 * mean_null, (
+            f"{fn.__name__}: nonlinear dependence not detected: "
+            f"dep={v_dep:.6f} null={mean_null:.6f}"
+        )
+
+
 def test_hsic_symmetry():
     """HSIC should be symmetric: HSIC(R,R) = 2*HSIC(R_cols) + diag terms.
     Just check that the function runs without error and returns a float."""
