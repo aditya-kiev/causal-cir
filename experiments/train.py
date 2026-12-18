@@ -177,24 +177,59 @@ def build_contrastive_transform(dataset_name: str, resolution: int = 224):
 
 
 class SCMDataset(Dataset):
-    """Synthetic SCM dataset: generates random latents and renders to images on the fly.
+    """Two-view synthetic SCM dataset with pre-generated, seeded latents.
 
-    Returns (aug1, aug2, label, spurious) where label/spurious are dummy values
-    since SCM data has no natural class labels.
+    Fixes the audit's identical-views P0: every sample is rendered from a
+    PAIR ``(z1, z2)`` drawn by ``scm.sample_pair`` — the causal parents S are
+    shared across the two views while every other latent is resampled, so the
+    views are genuinely different (this is Assumption 1 of the paper).
+
+    Latents are pre-generated once at construction from a seeded CPU
+    generator, so the dataset is deterministic: same ``(seed, size)`` =>
+    same latents, independent of the global RNG, DataLoader worker seeding,
+    or epoch. Only the (cheap, differentiable-frozen) rendering happens in
+    ``__getitem__``, which keeps the 20k-sample training split from holding
+    ~0.5 GB of images in RAM.
+
+    Returns ``(x1, x2, y, s)``:
+      * ``x1, x2``: the two rendered views, shape (3, H, W) in [0, 1]
+      * ``y``: ``1[sum_{i in S} z1_i > 0]`` — the causal label. S is shared
+        across views, so ``y`` is identical for both views of a sample.
+      * ``s``: the spurious attribute, a documented all-zero placeholder
+        (synthetic SCM data has no spurious attribute by construction).
     """
 
-    def __init__(self, scm, size=5000):
+    def __init__(self, scm, size=5000, seed=0):
         self.scm = scm
-        self.size = size
+        self.size = int(size)
+        gen = torch.Generator().manual_seed(int(seed))
+        with torch.no_grad():
+            z1, z2 = scm.sample_pair(self.size, generator=gen)
+        self.z1 = z1.float().cpu()
+        self.z2 = z2.float().cpu()
+
+        causal = list(scm.get_causal_latent_indices())
+        if causal:
+            self.y = (self.z1[:, causal].sum(dim=1) > 0).long()
+        else:
+            self.y = torch.zeros(self.size, dtype=torch.long)
+        self.s = torch.zeros(self.size, dtype=torch.long)
+
+        # S is shared across views => the label must agree with z2 as well.
+        if causal:
+            y2 = (self.z2[:, causal].sum(dim=1) > 0).long()
+            assert torch.equal(self.y, y2), (
+                "sample_pair did not preserve the causal parents S across views"
+            )
 
     def __len__(self):
         return self.size
 
     def __getitem__(self, idx):
         with torch.no_grad():
-            z = self.scm.sample_prior(1)
-            img = self.scm.render(z).squeeze(0)  # (3, H, W)
-        return img, img, 0, 0
+            x1 = self.scm.render(self.z1[idx:idx + 1]).squeeze(0)  # (3, H, W)
+            x2 = self.scm.render(self.z2[idx:idx + 1]).squeeze(0)
+        return x1, x2, int(self.y[idx]), int(self.s[idx])
 
 
 def build_dataloaders(cfg: TrainConfig):
@@ -258,16 +293,30 @@ def build_dataloaders(cfg: TrainConfig):
         uncorr_loader = DataLoader(test_dataset, **eval_kwargs)
 
     elif cfg.dataset == "scm":
-        scm = get_scm(cfg.scm_name, causal_parents=cfg.scm_causal_parents,
-                      confounded_pair=tuple(cfg.scm_confounded_pair),
-                      confounder_noise_scale=cfg.scm_confounder_noise_scale)
+        scm = get_scm(
+            cfg.scm_name,
+            causal_parents=cfg.scm_causal_parents,
+            confounded_pair=tuple(cfg.scm_confounded_pair),
+            confounder_noise_scale=cfg.scm_confounder_noise_scale,
+            seed=cfg.scm_seed,
+            nuisance_dist=cfg.scm_nuisance_dist,
+            obs_noise_std=cfg.scm_obs_noise_std,
+        )
+        # Rendering happens in __getitem__, so workers add little; keep 0 to
+        # avoid re-instantiating the renderer in every worker process.
         scm_kwargs = {**train_kwargs, "num_workers": 0, "pin_memory": False}
         scm_eval_kwargs = {**scm_kwargs, "shuffle": False, "drop_last": False}
-        train_dataset = SCMDataset(scm, size=cfg.batch_size * 3)
+        train_dataset = SCMDataset(scm, size=cfg.scm_train_size, seed=cfg.seed)
+        # Held-out splits use disjoint latents (different dataset seed), but
+        # the same renderer (scm.seed), so eval measures generalization rather
+        # than re-using the training latents.
+        probe_dataset = SCMDataset(scm, size=cfg.scm_val_size, seed=cfg.seed + 1)
+        corr_dataset = SCMDataset(scm, size=cfg.scm_val_size, seed=cfg.seed + 2)
+        uncorr_dataset = SCMDataset(scm, size=cfg.scm_val_size, seed=cfg.seed + 3)
         train_loader = DataLoader(train_dataset, **scm_kwargs)
-        probe_train_loader = DataLoader(SCMDataset(scm, size=cfg.batch_size * 2), **scm_eval_kwargs)
-        corr_loader = DataLoader(SCMDataset(scm, size=cfg.batch_size * 2), **scm_eval_kwargs)
-        uncorr_loader = DataLoader(SCMDataset(scm, size=cfg.batch_size * 2), **scm_eval_kwargs)
+        probe_train_loader = DataLoader(probe_dataset, **scm_eval_kwargs)
+        corr_loader = DataLoader(corr_dataset, **scm_eval_kwargs)
+        uncorr_loader = DataLoader(uncorr_dataset, **scm_eval_kwargs)
         return scm, train_loader, probe_train_loader, corr_loader, uncorr_loader
 
     else:
