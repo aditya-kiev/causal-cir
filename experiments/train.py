@@ -118,7 +118,8 @@ def resolve_ckpt_dir(cfg: TrainConfig, output_dir: Path) -> Path:
     is set and we are on a POSIX host; otherwise falls back to
     {output_dir}/checkpoints (e.g. local Windows dev).
     """
-    if cfg.ckpt_root and os.name != "nt":
+    default_root = "/content/drive/MyDrive/causal-cir-checkpoints"
+    if cfg.ckpt_root and (cfg.ckpt_root != default_root or Path("/content/drive").exists()):
         return Path(cfg.ckpt_root) / cfg.run_name
     return output_dir / "checkpoints"
 
@@ -814,6 +815,8 @@ def main(cfg: TrainConfig):
         print(f"Resuming from {latest_ckpt}")
         ckpt = torch.load(latest_ckpt, map_location=device, weights_only=False)
         encoder.load_state_dict(ckpt["encoder_state_dict"])
+        if isinstance(loss_fn, torch.nn.Module) and "loss_state_dict" in ckpt:
+            loss_fn.load_state_dict(ckpt["loss_state_dict"])
         optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         if scheduler is not None and "scheduler_state_dict" in ckpt:
             scheduler.load_state_dict(ckpt["scheduler_state_dict"])
@@ -937,6 +940,8 @@ def main(cfg: TrainConfig):
                     "python": random.getstate(),
                 },
             }
+            if isinstance(loss_fn, torch.nn.Module):
+                ckpt_dict["loss_state_dict"] = loss_fn.state_dict()
             if scheduler is not None:
                 ckpt_dict["scheduler_state_dict"] = scheduler.state_dict()
             if scaler is not None:

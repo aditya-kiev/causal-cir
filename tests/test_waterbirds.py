@@ -27,7 +27,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from data.waterbirds import (
     WaterbirdsWrapper,
     _waterbird_transform_eval,
-    _waterbird_transform_train,
 )
 
 N = 10

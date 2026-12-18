@@ -107,8 +107,7 @@ SPLIT_SEED_OFFSETS = {"train": 0, "test": 1000}
 def assign_spurious_labels(labels, p_corr: float, seed: int) -> np.ndarray:
     """Deterministically assign one spurious tint index per sample.
 
-    Draws are made in INDEX ORDER from a single seeded RNG, exactly one
-    ``random()`` per sample (plus a conditional ``randint``), so the result
+    Draws are vectorized from a seeded RNG at construction, so the result
     depends only on ``(seed, labels, p_corr)`` — never on how the dataset is
     later iterated, shuffled, or parallelized.
 
@@ -128,13 +127,11 @@ def assign_spurious_labels(labels, p_corr: float, seed: int) -> np.ndarray:
     if not 0.0 <= p_corr <= 1.0:
         raise ValueError(f"p_corr must be in [0, 1], got {p_corr}")
     rng = np.random.RandomState(int(seed))
-    out = np.empty(len(labels), dtype=np.int64)
-    for i, y in enumerate(labels):
-        if rng.random() < p_corr:
-            out[i] = int(y)  # class-default (correlated) tint
-        else:
-            out[i] = rng.randint(NUM_CLASSES)
-    return out
+    labels = np.asarray(labels, dtype=np.int64)
+    correlated = rng.random_sample(len(labels)) < p_corr
+    random_tints = rng.randint(NUM_CLASSES, size=len(labels))
+    return np.where(correlated, labels, random_tints).astype(np.int64)
+
 
 
 @dataclass(frozen=True)

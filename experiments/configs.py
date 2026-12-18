@@ -5,7 +5,7 @@ Defaults match the paper's experimental setup.
 """
 
 import copy
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from typing import Optional, List
 
 

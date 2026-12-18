@@ -9,11 +9,9 @@ Uses the exact pairwise HSIC and the RFF approximation.
 """
 
 import sys
-import math
 from pathlib import Path
 
 import torch
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -109,7 +107,6 @@ def test_hsic_exact_vs_rff_convergence():
     exact_val = pairwise_hsic_exact(R, sigma=sigma).item()
     print(f"Exact HSIC = {exact_val:.6f}")
 
-    prev_error = float("inf")
     for D in [10, 50, 100, 200, 500]:
         rff_val = pairwise_hsic_rff(R, sigma=sigma, n_features=D).item()
         error = abs(rff_val - exact_val) / max(abs(exact_val), 1e-8)
