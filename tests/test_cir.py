@@ -14,11 +14,11 @@ import sys
 from pathlib import Path
 
 import torch
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from losses.cir import CIRLoss, compute_residuals
-from losses.hsic import pairwise_hsic_exact, pairwise_hsic_rff
 from baselines.resid_cov import ResidCov
 from data.synthetic_scm import get_scm
 
@@ -187,6 +187,7 @@ def test_nonlinear_dependence_hsic_vs_resid_cov():
     assert hsic_dep / hsic_mean_null > 1.5 * (rc_dep / rc_mean_null)
 
 
+@pytest.mark.slow
 def test_stacked_pm_row_duplication_inflates_null_floor():
     """CHARACTERIZATION of a known limitation — reported in docs/AUDIT_FIXES.md.
 

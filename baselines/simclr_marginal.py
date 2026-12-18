@@ -8,6 +8,7 @@ Reference: This is a baseline variant that separates the "on residuals" part
 from the "HSIC regularization" part of CIR.
 """
 
+import torch
 import torch.nn as nn
 from losses.ntxent import NTXentLoss
 from losses.hsic import PairwiseHSICExact
