@@ -1,110 +1,99 @@
-"""Axis-Wise Causal Sensitivity (ACS).
+"""Axis-wise causal sensitivity from standardized intervention responses."""
+import copy
 
-Protocol:
-  1. Sample a batch of latents z from the SCM prior.
-  2. For each latent dimension i (in causal_parents):
-     a. Sample two batches: z, z' where z' = do(z_i = z_i + delta).
-     b. Render both to pixels: x = render(z), x' = render(z').
-     c. Encode: h = f_encoder(x), h' = f_encoder(x').
-     d. Compute sensitivity: s_i = ||h - h'||_2 (mean over samples).
-  3. Hungarian-match latents to representation coordinates based on sensitivity
-     matrix S where S[i,j] = sensitivity of coordinate j to intervention on latent i.
-  4. Normalize: divide each matched sensitivity by the max over latents.
-  5. Report concentration score: mean of normalized sensitivities.
-
-Reference:
-  - Lachapelle et al. (2022). "Disentanglement via Mechanism Sparsity
-    Regularization." (ACS metric adapted for contrastive setting.)
-"""
-
-import torch
 import numpy as np
+import torch
 from scipy.optimize import linear_sum_assignment
-from typing import Callable, List
 
 
 @torch.no_grad()
-def average_causal_sensitivity(
-    encoder: torch.nn.Module,
-    scm: "data.synthetic_scm._BaseSCM",
-    n_samples: int = 512,
-    delta: float = 1.0,
-    batch_size: int = 64,
-    device: torch.device = torch.device("cpu"),
-) -> dict:
-    """Compute ACS.
-
-    Args:
-        encoder: Trained encoder module. Takes (B, 3, H, W) -> (B, D).
-        scm: SCM generator instance.
-        n_samples: Number of latent samples for sensitivity estimation.
-        delta: Intervention strength.
-        batch_size: Batch size for encoding.
-        device: Torch device.
-
-    Returns:
-        dict with keys:
-          - 'concentration': scalar ACS score (higher = more concentrated).
-          - 'sensitivity_matrix': (n_latents, n_coordinates) numpy array.
-          - 'matching': list of (latent_idx, coord_idx) Hungarian matches.
+def average_causal_sensitivity(encoder, scm, n_samples=2048, delta=1.0,
+                               batch_size=64, device=torch.device("cpu"),
+                               representation="encoder", propagate=False,
+                               standardize=True, seed=0, references=True,
+                               target="causal"):
+    """Match target rows of S to coordinates. ACS averages concentration times
+    selectivity per causal latent. Selectivity includes all latent responses.
+    Direct shifts leave descendants fixed unless propagate is enabled.
     """
+    if representation not in ("encoder", "projection") or delta <= 0 or n_samples < 2:
+        raise ValueError("Invalid representation, delta or sample count")
+    was_training = encoder.training
     encoder.eval()
     encoder.to(device)
+    gen = torch.Generator().manual_seed(seed)
+    z, eps = scm.sample_prior_with_noise(n_samples, gen)
+    if target not in ("causal", "nuisance"):
+        raise ValueError("target must be causal or nuisance")
+    causal = scm.get_causal_latent_indices()
+    # ConfoundedSCM can deliberately hold a non-parent fixed across views.
+    # Such coordinates are not augmentation-varied and cannot be nuisance targets.
+    fixed = scm._fixed_dims() if hasattr(scm, "_fixed_dims") else set(causal)
+    targets = causal if target == "causal" else [i for i in range(scm.latent_dim) if i not in fixed]
+    if not targets:
+        raise ValueError("target latent set is empty")
 
-    causal_idxs = scm.get_causal_latent_indices()
-    n_latents = len(causal_idxs)
+    def encode(model, latent):
+        out = []
+        # Use common observation noise for base and intervention so sensitivity
+        # measures the intervention alone.
+        noise_gen = torch.Generator().manual_seed(seed + 123)
+        for chunk in latent.split(batch_size):
+            x = scm.render(chunk.to(device), generator=noise_gen)
+            h, p = model(x)
+            out.append((h if representation == "encoder" else p).float().cpu())
+        return torch.cat(out)
 
-    # Sample latents
-    z_base = scm.sample_prior(n_samples)  # (N, L)
-    rep_dim = None
+    def summarize(matrix, std):
+        rows, cols = linear_sum_assignment(-matrix[targets])
+        match = [(targets[int(i)], int(j)) for i, j in zip(rows, cols)]
+        per = []
+        for i, j in match:
+            v = float(matrix[i, j])
+            c = v / max(float(matrix[i].sum()), 1e-12)
+            s = v / max(float(matrix[:, j].sum()), 1e-12)
+            per.append(dict(latent=i, matched_coord=j, concentration=c,
+                            selectivity=s, acs=c*s))
+        if len(per) != len(targets):
+            raise ValueError("Representation dimension must cover target latents")
+        return dict(acs=float(np.mean([v["acs"] for v in per])),
+                    concentration=float(np.mean([v["concentration"] for v in per])),
+                    selectivity=float(np.mean([v["selectivity"] for v in per])),
+                    sensitivity_matrix=matrix, matching=match, per_latent=per,
+                    coordinate_std=std.numpy())
 
-    # Sensitivity matrix: (n_latents, rep_dim)
-    sens_mat = []
+    def measure(model, rotate=False):
+        base = encode(model, z)
+        std = base.std(0, unbiased=False).clamp_min(1e-6) if standardize else torch.ones(base.shape[1])
+        if rotate:
+            g = torch.Generator().manual_seed(seed + 91)
+            q, _ = torch.linalg.qr(torch.randn(base.shape[1], base.shape[1], generator=g))
+            std = (base @ q).std(0, unbiased=False).clamp_min(1e-6) if standardize else std
+        rows = []
+        for i in range(scm.latent_dim):
+            changed = scm.intervene(z, eps, i, delta=delta, propagate=propagate)
+            diff = encode(model, changed) - base
+            if rotate:
+                diff = diff @ q
+            rows.append((diff.abs() / std).mean(0).numpy())
+        return summarize(np.asarray(rows), std)
 
-    for li, latent_idx in enumerate(causal_idxs):
-        # Intervene: shift by delta
-        z_interv = scm.intervene(z_base, latent_idx, delta)
-
-        all_sens = []
-        for start in range(0, n_samples, batch_size):
-            end = min(start + batch_size, n_samples)
-            z_batch = z_base[start:end]
-            z_interv_batch = z_interv[start:end]
-
-            x_base = scm.render(z_batch.to(device))
-            x_interv = scm.render(z_interv_batch.to(device))
-
-            h_base, _ = encoder(x_base)
-            h_interv, _ = encoder(x_interv)
-
-            if rep_dim is None:
-                rep_dim = h_base.shape[1]
-
-            # Sensitivity per coordinate: |h_interv - h_base|
-            sens = (h_interv - h_base).abs().mean(dim=0)  # (D,)
-            all_sens.append(sens)
-
-        sens_vec = torch.stack(all_sens, dim=0).mean(dim=0)  # (D,)
-        # Sensitivity ratios s_{i→j} = E[Δr_j] / E[Δz_i] = E[Δr_j] / delta  (§6.1)
-        sens_vec = sens_vec / delta
-        sens_mat.append(sens_vec.cpu().numpy())
-
-    sens_mat = np.array(sens_mat)  # (n_latents, rep_dim)
-
-    # Hungarian matching: minimize distance -> maximize sensitivity
-    cost = -sens_mat
-    latent_idx, coord_idx = linear_sum_assignment(cost)
-
-    # Normalized concentration per §6.1:
-    #   fraction of each latent's total sensitivity captured by its matched coord
-    matched_sens = sens_mat[latent_idx, coord_idx]
-    total_per_latent = sens_mat.sum(axis=1)
-    total_per_latent = np.where(total_per_latent < 1e-8, 1.0, total_per_latent)
-    normalized = matched_sens / total_per_latent[latent_idx]
-    concentration = float(normalized.mean())
-
-    return {
-        "concentration": concentration,
-        "sensitivity_matrix": sens_mat,
-        "matching": list(zip(latent_idx.tolist(), coord_idx.tolist())),
-    }
+    try:
+        result = measure(encoder)
+        result.update(representation=representation, target=target, propagate=propagate, delta=delta,
+                      n_samples=n_samples, seed=seed)
+        if references:
+            with torch.random.fork_rng():
+                torch.manual_seed(seed)
+                random_encoder = copy.deepcopy(encoder)
+                for module in random_encoder.modules():
+                    if hasattr(module, "reset_parameters"):
+                        module.reset_parameters()
+                random_encoder.eval()
+                result["references"] = {
+                    "random_encoder": measure(random_encoder)["acs"],
+                    "rotated": measure(encoder, rotate=True)["acs"],
+                }
+        return result
+    finally:
+        encoder.train(was_training)

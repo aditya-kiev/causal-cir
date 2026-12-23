@@ -70,16 +70,16 @@ class CIRCE(nn.Module):
         z1_pred = self.cond_mean(z2)
         z2_pred = self.cond_mean(z1)
 
-        # Residuals
-        r1 = z1 - z1_pred
-        r2 = z2 - z2_pred
-        R = torch.cat([r1, r2], dim=0)
-
         # MSE trains the conditional mean
         mse_loss = F.mse_loss(z1_pred, z1) + F.mse_loss(z2_pred, z2)
 
-        # Pairwise-coordinate HSIC on residuals (same as CIR)
-        hsic_val = self.hsic(R)
+        # Pairwise-coordinate HSIC on residuals (same as CIR), fp32 and
+        # AMP-safe (see losses/hsic.py).
+        with torch.autocast(device_type="cuda", enabled=False):
+            r1 = (z1 - z1_pred).float()
+            r2 = (z2 - z2_pred).float()
+            R = torch.cat([r1, r2], dim=0)
+            hsic_val = self.hsic(R)
 
         total = mse_loss + self.hsic_lambda * hsic_val
 

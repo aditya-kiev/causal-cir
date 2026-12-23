@@ -4,3 +4,5 @@ from .hsic import (
     PairwiseHSICRFF,
 )
 from .cir import CIRLoss
+
+__all__ = ['NTXentLoss', 'PairwiseHSICExact', 'PairwiseHSICRFF', 'CIRLoss']

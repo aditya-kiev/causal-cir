@@ -8,6 +8,7 @@ Reference: This is a baseline variant that separates the "on residuals" part
 from the "HSIC regularization" part of CIR.
 """
 
+import torch
 import torch.nn as nn
 from losses.ntxent import NTXentLoss
 from losses.hsic import PairwiseHSICExact
@@ -24,8 +25,11 @@ class SimCLRMarginalHSIC(nn.Module):
 
     def forward(self, z1, z2, h1=None, h2=None):
         c_loss = self.contrastive(z1, z2)
-        # Pairwise HSIC on each view's columns (sum_{j!=k} HSIC)
-        hsic_loss = (self.hsic_fn(z1) + self.hsic_fn(z2)) / 2.0
+        # Pairwise HSIC on each view's columns (sum_{j!=k} HSIC), fp32 and
+        # AMP-safe (see losses/hsic.py).
+        with torch.autocast(device_type="cuda", enabled=False):
+            z1f, z2f = z1.float(), z2.float()
+            hsic_loss = (self.hsic_fn(z1f) + self.hsic_fn(z2f)) / 2.0
         total = c_loss + self.hsic_lambda * hsic_loss
         return total, {
             "contrastive_loss": c_loss.item(),

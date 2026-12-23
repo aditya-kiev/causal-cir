@@ -31,3 +31,16 @@ outputs/
 
 # raw downloaded datasets (torchvision downloads into data/<NAME>/raw on demand)
 data/MNIST/raw/
+# pytest scratch capture
+table.err
+table.out
+
+# coverage artifacts
+.coverage
+.coverage.*
+coverage.xml
+
+*.pt
+*.pth
+*.csv
+data/waterbirds/

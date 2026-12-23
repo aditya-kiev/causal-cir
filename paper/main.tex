@@ -1,0 +1,156 @@
+\documentclass[10pt]{article}
+\ifdefined\arxivversion
+  \usepackage[preprint]{tmlr}
+\else
+  \usepackage{tmlr}
+\fi
+\usepackage{amsmath,amssymb,amsthm,booktabs,hyperref,tikz}
+\newtheorem{proposition}{Proposition}
+\newcommand{\TBD}{\textbf{TBD}}
+\title{Residual Independence Regularization for Axis-Aligned Contrastive Representations}
+\author{\name Anonymous authors}
+\begin{document}
+\maketitle
+\begin{abstract}
+Contrastive learning aligns representations of augmented views, but an
+inner-product objective alone does not identify a preferred coordinate system.
+We study a regularizer that measures dependence between coordinates of the
+within-pair residual. It encourages a particular organization of variation
+induced by augmentation, rather than independence of the complete embedding.
+We describe a restricted linear setting in which independent non-Gaussian
+residual sources constrain the mixing matrix, and explain why Gaussian sources
+leave a rotational ambiguity. We propose intervention-based diagnostics that
+separate sensitivity to shared causal factors from sensitivity to factors
+varied between views. The empirical study is pending; this draft makes no
+claim that the proposed regularizer improves downstream performance.
+\end{abstract}
+
+\section{Introduction}
+Contrastive objectives learn from pairs of related observations. In SimCLR,
+two augmented views are mapped through an encoder and projection head and
+trained with an agreement objective \citep{chen2020}. Such objectives can
+produce useful representations without choosing how semantic factors should
+be assigned to individual coordinates. In particular, a common orthogonal
+change of basis preserves all inner products. An axis-wise interpretation
+therefore requires assumptions or an additional inductive bias.
+
+We investigate residual independence regularization (CIR), a coordinate-wise
+penalty on differences between paired embeddings. The proposal is deliberately
+narrow: it acts on variation that the chosen augmentation changes. Shared
+content cancels in a simple additive model, and no theorem here asserts that
+all underlying causal factors will be recovered by a nonlinear encoder.
+Our contributions are the residual objective, a characterization of a
+restricted linear model, and a planned empirical protocol that measures both
+augmentation-varied and shared factors. Quantitative findings remain \TBD.
+
+\section{Related work}
+SimCLR demonstrates the importance of augmentations and projection heads in
+contrastive learning \citep{chen2020}. Barlow Twins reduces redundancy using
+a cross-correlation objective between views \citep{zbontar2021}. CIR instead
+targets dependence among coordinates of the within-pair difference. This
+distinction does not by itself establish an empirical advantage: it must be
+tested against marginal independence and residual covariance controls.
+
+\section{Method}
+Let $z_1,z_2\in\mathbb R^p$ be projection-head outputs for two views of the
+same instance, and let $\bar z=(z_1+z_2)/2$. The residuals are
+$r_1=z_1-\bar z$ and $r_2=z_2-\bar z=-r_1$. For a batch of $N$ pairs,
+stack both residuals as the rows of $R\in\mathbb R^{2N\times p}$.
+The objective is
+\[
+  \mathcal L=\mathcal L_{\rm NTXent}
+   +\lambda\sum_{j\ne k}\operatorname{HSIC}(R_{:j},R_{:k}).
+\]
+The residual stack is a symmetrized view difference; its rows are not
+independent observations. The penalty constrains pairwise coordinate
+dependence in this empirical distribution, not independence of the full
+embedding or invariance of every latent factor.
+
+For a kernel Gram matrix $K_j$ on coordinate $j$ and
+$H=I-\mathbf1\mathbf1^\top/n$, the biased estimate is
+$n^{-2}\operatorname{tr}(K_jHK_kH)$. We use Gaussian kernels with detached
+per-coordinate median pairwise-distance bandwidths. Random Fourier features
+approximate these kernels in training; exact kernels provide a reference.
+Collapsed coordinates require explicit handling because their bandwidth is
+zero. A small penalty alone can indicate either independence or collapse, so
+residual magnitude is reported alongside dependence.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=1.1cm, every node/.style={align=center}]
+\node (views) {two augmented\\views};
+\node[right of=views,node distance=3cm] (enc) {encoder and\\projection};
+\node[right of=enc,node distance=3cm] (res) {pair mean\\and residuals};
+\node[right of=res,node distance=3cm] (hsic) {coordinate-wise\\HSIC};
+\draw[->] (views)--(enc); \draw[->] (enc)--(res); \draw[->] (res)--(hsic);
+\end{tikzpicture}
+\caption{CIR regularizes the symmetrized difference between paired projection
+outputs. It does not directly constrain dependence in shared content.}
+\end{figure}
+
+\section{Linear scope}
+Consider $h_v=Mc+As_v$, where $c$ is shared and the coordinates of $s_v$
+are independent across sources and identically distributed across views.
+Then $(h_1-h_2)/2=A(s_1-s_2)/2$: content cancels. If the difference sources
+are independent and non-Gaussian, pairwise independence of the coordinates
+of $B(s_1-s_2)/2$ implies disjoint row supports under the
+Darmois--Skitovich theorem. With full column rank and as many nonzero rows
+as sources, this restricts $B$ to a scaled permutation on those rows.
+The precise regularity assumptions and proof require independent review
+before submission. For Gaussian sources, independence is equivalent to
+diagonal covariance; orthogonal rotations after whitening preserve this
+condition and cannot identify a preferred source basis.
+
+This result is conditional on retained source rank. A contrastive encoder
+may suppress nuisance variation instead of aligning it. Residual magnitude,
+rank and a covariance control are therefore necessary to interpret an
+observed reduction of the kernel penalty.
+
+\section{Diagnostics and planned study}
+For each latent intervention, estimate the absolute change of every
+representation coordinate, standardized by its baseline standard deviation.
+Hungarian matching assigns target latents to coordinates. Concentration
+measures the fraction of a latent's response captured by its matched
+coordinate; selectivity compares that response with responses to all
+intervened latents in the same coordinate. Their product is averaged over
+targets. We distinguish causal-parent ACS from nuisance ACS and compare
+both with untrained and rotated references. The chain benchmark additionally
+distinguishes direct from propagated interventions.
+
+The planned study compares SimCLR, marginal HSIC, residual covariance,
+Barlow Twins, VICReg and CIR on three synthetic generators, Colored MNIST
+and Waterbirds. Hyperparameter selection uses held-out validation data;
+the Colored MNIST interventional validation environment is an oracle-style
+assumption. A separate linear experiment tests the rank and distributional
+conditions. All reported tables and figures must be generated from completed
+runs under the committed analysis plan. No such final runs have been verified
+for this draft.
+
+\section{Results}
+\TBD: insert generated results, uncertainty intervals, controls, negative
+results and per-seed values after the registered experiments complete.
+
+\section{Limitations and broader impact}
+The linear characterization does not establish nonlinear identifiability.
+Pairwise dependence is weaker than joint independence; finite-sample kernel
+estimation and random-feature approximation add further uncertainty.
+Augmentations may alter factors intended to remain shared, and a low residual
+penalty may reflect suppression rather than disentanglement. Interventional
+validation is not generally available in deployment. Waterbirds relies on
+pretraining and a reduced image resolution in the current configuration.
+Dataset access and licenses must be checked before release; downstream use
+of representations in high-stakes settings would require separate evaluation.
+
+\section{Conclusion}
+Residual independence offers a testable inductive bias for organizing
+augmentation-induced variation. Its theoretical scope is restricted, and
+the evidence needed to assess its practical effect remains outstanding.
+
+\bibliographystyle{tmlr}
+\bibliography{references}
+\appendix
+\section{Reproducibility and analysis plan}
+The pre-registration and its commit identifier will be inserted after the
+selection pipeline is verified and the plan is frozen. Implementation and
+dataset definitions must be checked against the exact run manifest.
+\end{document}
