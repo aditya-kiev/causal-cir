@@ -713,6 +713,23 @@ def evaluate(encoder, loss_fn, loader, device, use_amp=False):
     return float(np.mean(losses))
 
 
+@torch.no_grad()
+def evaluate_contrastive(encoder, loader, device, temperature=0.1):
+    """Unregularized held-out NT-Xent for method-independent epoch selection."""
+    encoder.eval()
+    criterion = NTXentLoss(temperature=temperature)
+    losses = []
+    for x1, x2, _, _ in loader:
+        if len(x1) < 2:
+            continue
+        _, z1 = encoder(x1.to(device))
+        _, z2 = encoder(x2.to(device))
+        losses.append(float(criterion(z1, z2)))
+    if not losses:
+        raise ValueError("validation requires at least one batch with two examples")
+    return float(np.mean(losses))
+
+
 def _build_scheduler(cfg: TrainConfig, optimizer, steps_per_epoch: int):
     """Per-batch LR schedule: optional linear warmup + the configured decay.
 
@@ -814,6 +831,9 @@ def main(cfg: TrainConfig):
     if cfg.resume and latest_ckpt.exists():
         print(f"Resuming from {latest_ckpt}")
         ckpt = torch.load(latest_ckpt, map_location=device, weights_only=False)
+        if ckpt.get("selection_criterion") != "val_ntxent_v1":
+            raise ValueError("Checkpoint uses an incompatible or unknown selection criterion; "
+                             "start a new run directory rather than resuming it.")
         encoder.load_state_dict(ckpt["encoder_state_dict"])
         if isinstance(loss_fn, torch.nn.Module) and "loss_state_dict" in ckpt:
             loss_fn.load_state_dict(ckpt["loss_state_dict"])
@@ -875,10 +895,12 @@ def main(cfg: TrainConfig):
             ])
 
         if (epoch % cfg.eval_every == 0 or epoch == cfg.epochs) and eval_loader is not None:
-            # Held-out TWO-VIEW loss (see build_eval_contrastive_loader): the
-            # same objective as training, on unseen samples.
+            # Report total loss, but select epochs with the common,
+            # unregularized two-view contrastive criterion.
             eval_loss = evaluate(encoder, loss_fn, eval_loader, device, use_amp=use_amp)
             history["eval_loss"].append(eval_loss)
+            selection_loss = evaluate_contrastive(encoder, eval_loader, device, cfg.temperature)
+            history.setdefault("val_contrastive_loss", []).append(selection_loss)
             print(f"Epoch {epoch}: train_loss={train_loss:.4f}, eval_loss={eval_loss:.4f}")
 
             # Diagnostics
@@ -889,25 +911,22 @@ def main(cfg: TrainConfig):
                     representation=cfg.acs_on, references=False,
                 )
                 history["acs"].append(acs_result["acs"])
+                nuisance_result = average_causal_sensitivity(
+                    encoder, scm, n_samples=cfg.acs_n_samples,
+                    delta=cfg.acs_delta, device=device, representation=cfg.acs_on,
+                    references=False, target="nuisance")
+                history.setdefault("acs_causal", []).append(acs_result["acs"])
+                history.setdefault("acs_nuisance", []).append(nuisance_result["acs"])
                 history.setdefault("acs_selectivity", []).append(
                     acs_result.get("selectivity")
                 )
                 print(f"  ACS concentration: {acs_result['concentration']:.4f} "
                       f"selectivity: {acs_result.get('selectivity', float('nan')):.4f}")
 
-            if cfg.dataset in ("colored_mnist", "waterbirds"):
-                itg_result = invariance_to_spurious_correlation(
-                    encoder, probe_train_loader, corr_loader, device=device,
-                    C=cfg.itg_C, seed=cfg.seed, waterbirds=cfg.dataset == "waterbirds")
-                history["itg_drop"].append(itg_result["itg_drop"])
-                for key, value in itg_result.items():
-                    if key.startswith("acc_"):
-                        history.setdefault(key, []).append(value)
-
             # Save best model + plateau early-stop bookkeeping.
             # Improvement must exceed plateau_min_improve (relative) to count.
-            if eval_loss < best_loss:
-                best_loss = eval_loss
+            if selection_loss < best_loss:
+                best_loss = selection_loss
                 best_loss_epoch = epoch
                 torch.save(encoder.state_dict(), output_dir / "best.pt")
 
@@ -915,7 +934,7 @@ def main(cfg: TrainConfig):
                     and epoch - best_loss_epoch >= cfg.plateau_patience):
                 print("=" * 70)
                 print(f"PLATEAU STOP: stopped at epoch {epoch} "
-                      f"(best eval_loss={best_loss:.4f} at epoch {best_loss_epoch}, "
+                      f"(best val_contrastive_loss={best_loss:.4f} at epoch {best_loss_epoch}, "
                       f"patience={cfg.plateau_patience})")
                 print("=" * 70)
                 history["early_stop_epoch"] = epoch
@@ -926,6 +945,7 @@ def main(cfg: TrainConfig):
             ckpt_dir.mkdir(parents=True, exist_ok=True)
             ckpt_dict = {
                 "epoch": epoch,
+                "selection_criterion": "val_ntxent_v1",
                 "encoder_state_dict": encoder.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict(),
                 "history": history,
@@ -964,7 +984,7 @@ def main(cfg: TrainConfig):
 
     # --- Final reporting (config ``report_at``) ---------------------------
     # "best_val": reload best.pt — the checkpoint with the lowest held-out
-    # TWO-VIEW loss — so the headline metrics describe the selected model
+    # unregularized two-view contrastive loss — so reported metrics describe the selected model
     # instead of whatever epoch training happened to end on. "last": keep the
     # final-epoch weights. Diagnostics are recomputed on the reported model
     # once, so the numbers in metrics.json["final"] are internally consistent.
@@ -994,12 +1014,18 @@ def main(cfg: TrainConfig):
             result = average_causal_sensitivity(encoder, scm, n_samples=cfg.acs_n_samples,
                 delta=cfg.acs_delta, device=device, representation=rep, seed=cfg.seed)
             final_block["acs_" + rep] = json_safe(result)
+            nuisance = average_causal_sensitivity(encoder, scm, n_samples=cfg.acs_n_samples,
+                delta=cfg.acs_delta, device=device, representation=rep, seed=cfg.seed,
+                target="nuisance")
+            final_block["acs_" + rep]["nuisance"] = json_safe(nuisance)
             if cfg.scm_name == "causal_chain":
                 total = average_causal_sensitivity(encoder, scm, n_samples=cfg.acs_n_samples,
                     delta=cfg.acs_delta, device=device, representation=rep,
                     propagate=True, seed=cfg.seed, references=False)
                 final_block["acs_" + rep]["acs_total"] = total["acs"]
         final_block["acs"] = final_block["acs_" + cfg.acs_on]
+        final_block["acs_causal"] = final_block["acs"]["acs"]
+        final_block["acs_nuisance"] = final_block["acs"]["nuisance"]["acs"]
     if cfg.dataset in ("colored_mnist", "waterbirds"):
         final_block["itg"] = invariance_to_spurious_correlation(
             encoder, probe_train_loader, corr_loader, device=device, C=cfg.itg_C,

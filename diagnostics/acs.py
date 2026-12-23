@@ -10,8 +10,9 @@ from scipy.optimize import linear_sum_assignment
 def average_causal_sensitivity(encoder, scm, n_samples=2048, delta=1.0,
                                batch_size=64, device=torch.device("cpu"),
                                representation="encoder", propagate=False,
-                               standardize=True, seed=0, references=True):
-    """Match causal rows of S to coordinates. ACS averages concentration times
+                               standardize=True, seed=0, references=True,
+                               target="causal"):
+    """Match target rows of S to coordinates. ACS averages concentration times
     selectivity per causal latent. Selectivity includes all latent responses.
     Direct shifts leave descendants fixed unless propagate is enabled.
     """
@@ -22,7 +23,15 @@ def average_causal_sensitivity(encoder, scm, n_samples=2048, delta=1.0,
     encoder.to(device)
     gen = torch.Generator().manual_seed(seed)
     z, eps = scm.sample_prior_with_noise(n_samples, gen)
+    if target not in ("causal", "nuisance"):
+        raise ValueError("target must be causal or nuisance")
     causal = scm.get_causal_latent_indices()
+    # ConfoundedSCM can deliberately hold a non-parent fixed across views.
+    # Such coordinates are not augmentation-varied and cannot be nuisance targets.
+    fixed = scm._fixed_dims() if hasattr(scm, "_fixed_dims") else set(causal)
+    targets = causal if target == "causal" else [i for i in range(scm.latent_dim) if i not in fixed]
+    if not targets:
+        raise ValueError("target latent set is empty")
 
     def encode(model, latent):
         out = []
@@ -36,8 +45,8 @@ def average_causal_sensitivity(encoder, scm, n_samples=2048, delta=1.0,
         return torch.cat(out)
 
     def summarize(matrix, std):
-        rows, cols = linear_sum_assignment(-matrix[causal])
-        match = [(causal[int(i)], int(j)) for i, j in zip(rows, cols)]
+        rows, cols = linear_sum_assignment(-matrix[targets])
+        match = [(targets[int(i)], int(j)) for i, j in zip(rows, cols)]
         per = []
         for i, j in match:
             v = float(matrix[i, j])
@@ -45,8 +54,8 @@ def average_causal_sensitivity(encoder, scm, n_samples=2048, delta=1.0,
             s = v / max(float(matrix[:, j].sum()), 1e-12)
             per.append(dict(latent=i, matched_coord=j, concentration=c,
                             selectivity=s, acs=c*s))
-        if len(per) != len(causal):
-            raise ValueError("Representation dimension must cover causal latents")
+        if len(per) != len(targets):
+            raise ValueError("Representation dimension must cover target latents")
         return dict(acs=float(np.mean([v["acs"] for v in per])),
                     concentration=float(np.mean([v["concentration"] for v in per])),
                     selectivity=float(np.mean([v["selectivity"] for v in per])),
@@ -71,7 +80,7 @@ def average_causal_sensitivity(encoder, scm, n_samples=2048, delta=1.0,
 
     try:
         result = measure(encoder)
-        result.update(representation=representation, propagate=propagate, delta=delta,
+        result.update(representation=representation, target=target, propagate=propagate, delta=delta,
                       n_samples=n_samples, seed=seed)
         if references:
             with torch.random.fork_rng():

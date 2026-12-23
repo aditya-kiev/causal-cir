@@ -44,3 +44,12 @@ def test_acs_uses_causal_matching_and_all_latents():
     assert len(result["matching"]) == 2
     assert set(result["references"]) == {"random_encoder", "rotated"}
     assert np.isclose(result["acs"], np.mean([r["acs"] for r in result["per_latent"]]))
+
+
+def test_nuisance_acs_excludes_fixed_confounded_nonparents():
+    from data.synthetic_scm import get_scm
+    scm = get_scm("confounded", causal_parents=[0, 1], confounded_pair=(0, 2), img_size=4)
+    result = average_causal_sensitivity(IdentityEncoder(), scm, n_samples=16,
+                                        target="nuisance", references=False)
+    assert {i for i, _ in result["matching"]} == {3, 4, 5, 6, 7}
+    assert result["sensitivity_matrix"].shape[0] == 8

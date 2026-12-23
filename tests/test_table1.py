@@ -25,3 +25,14 @@ def test_seed_summary(tmp_path):
 def test_dry_run(tmp_path):
     run_table1(["scm_confounded"], ["simclr"], [0], tmp_path, dry_run=True)
     assert not list(tmp_path.iterdir())
+
+
+def test_aggregate_reads_causal_nuisance_and_residual_rms(tmp_path):
+    path = tmp_path / "cir_scm_independent_seed=0"
+    path.mkdir()
+    (path / "metrics.json").write_text(json.dumps({"completed": True,
+        "cir_stats": [{"resid_rms": 0.4}],
+        "final": {"acs": {"acs": 0.2}, "acs_causal": 0.2, "acs_nuisance": 0.3}}))
+    rows, summary = aggregate(tmp_path, ["cir"], ["scm_independent"], [0])
+    assert rows[0]["acs_nuisance"] == 0.3
+    assert summary[0]["resid_rms_final_mean"] == 0.4

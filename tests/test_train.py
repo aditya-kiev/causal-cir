@@ -271,6 +271,10 @@ def test_one_epoch_run_writes_final_metrics(tmp_path):
 
     cfg = get_config("config_cir_scm_a")
     cfg.device = "cpu"
+    cfg.backbone = "small_cnn"
+    cfg.proj_hidden_dim = 32
+    cfg.proj_out_dim = 16
+    cfg.rff_dim = 16
     cfg.num_workers = 0
     cfg.epochs = 1
     cfg.eval_every = 1
@@ -278,7 +282,7 @@ def test_one_epoch_run_writes_final_metrics(tmp_path):
     cfg.scm_train_size = 8
     cfg.scm_val_size = 4
     cfg.batch_size = 4
-    cfg.acs_n_samples = 16
+    cfg.acs_n_samples = 4
     cfg.output_dir = str(tmp_path)
     cfg.run_name = "smoke_c"
     cfg.amp = False

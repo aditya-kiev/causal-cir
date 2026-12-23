@@ -97,13 +97,13 @@ class TrainConfig:
 
     # Plateau early stopping: stop if validation loss has not improved by more
     # than plateau_min_improve (relative) for plateau_patience epochs.
-    # Early stopping monitors the held-out TWO-VIEW validation loss (see
+    # Early stopping monitors held-out unregularized two-view NT-Xent (see
     # build_eval_contrastive_loader), never single-view batches.
     plateau_early_stop: bool = False         # paper runs use the fixed epoch budget
     plateau_patience: int = 15
     plateau_min_improve: float = 0.005       # 0.5%
     # Which epoch's model the FINAL reported metrics come from:
-    # "best_val" (load best.pt, the min held-out loss epoch) or "last".
+    # "best_val" (load best.pt, the min held-out contrastive loss epoch) or "last".
     report_at: str = "best_val"
 
     # Hardware

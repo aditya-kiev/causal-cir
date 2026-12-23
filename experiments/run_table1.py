@@ -18,7 +18,7 @@ _DATASET_CONFIGS = {
     "scm_confounded": "config_cir_scm_c", "colored_mnist": "config_cir_cmnist",
     "waterbirds": "config_cir_waterbirds",
 }
-ALL_METRICS = ["acs", "itg_drop", "acc_corr", "acc_interv", "acc_anti",
+ALL_METRICS = ["acs", "acs_causal", "acs_nuisance", "resid_rms_final", "itg_drop", "acc_corr", "acc_interv", "acc_anti",
                "acc_avg", "acc_worst_group", "train_loss", "eval_loss"]
 
 
@@ -50,6 +50,12 @@ def aggregate(output_dir, methods=None, datasets=None, seeds=None, allow_partial
                 row.update({k: data[k][-1] for k in ("train_loss", "eval_loss") if data.get(k)})
                 if "acs" in final:
                     row["acs"] = final["acs"]["acs"]
+                for key in ("acs_causal", "acs_nuisance"):
+                    if key in final:
+                        row[key] = final[key]
+                stats = data.get("history", {}).get("cir_stats", data.get("cir_stats", []))
+                if stats:
+                    row["resid_rms_final"] = stats[-1]["resid_rms"]
                 row.update({k: v for k, v in final.get("itg", {}).items() if k in ALL_METRICS})
                 group.append(row)
             rows.extend(group)
