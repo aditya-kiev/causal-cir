@@ -18,6 +18,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from losses.hsic import pairwise_hsic_exact, pairwise_hsic_rff
 
 
+def test_exact_centering_matches_matrix_definition_and_gradient():
+    generator = torch.Generator().manual_seed(98)
+    x = torch.randn(9, 3, generator=generator, requires_grad=True)
+    actual = pairwise_hsic_exact(x, sigma=1.2)
+    h = torch.eye(9) - torch.ones(9, 9) / 9
+    kernels = [torch.exp(-((x[:, j, None] - x[None, :, j]) ** 2) / (2 * 1.2 ** 2))
+               for j in range(3)]
+    expected = sum(torch.trace(kernels[j] @ h @ kernels[k] @ h) / 81
+                   for j in range(3) for k in range(3) if j != k)
+    actual_grad = torch.autograd.grad(actual, x, retain_graph=True)[0]
+    expected_grad = torch.autograd.grad(expected, x)[0]
+    assert torch.allclose(actual, expected, atol=1e-6, rtol=1e-5)
+    assert torch.allclose(actual_grad, expected_grad, atol=1e-6, rtol=1e-5)
+
+
 def _make_data(n: int, p: int, seed: int = 0, correlated: bool = False):
     """Generate test data.
 

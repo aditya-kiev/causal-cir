@@ -110,11 +110,18 @@ def pairwise_hsic_exact(R: torch.Tensor, sigma: Optional[float] = None) -> torch
         n, p = X.shape
         if p < 2 or n < 2:
             return R.float().sum() * 0.0
-        kernels = torch.stack([_rbf_kernel_1d(X[:, j], bandwidths[j]) for j in range(p)])
-        H = _centering_matrix(n, R.device, torch.float32)
-        centered = kernels @ H
-        scores = torch.einsum("jab,kba->jk", centered, centered)
-        return (scores.sum() - scores.trace()) / (n ** 2)
+        # K @ H subtracts each row mean. Stream coordinate kernels so exact
+        # evaluation need not retain a p-by-n-by-n tensor when no gradient is
+        # requested. Sum-of-Grams avoids a quadratic number of contractions.
+        summed = None
+        self_pairs = X.new_zeros(())
+        for j in range(p):
+            kernel = _rbf_kernel_1d(X[:, j], bandwidths[j])
+            centered = kernel - kernel.mean(dim=-1, keepdim=True)
+            summed = centered if summed is None else summed + centered
+            self_pairs = self_pairs + torch.einsum("ab,ba->", centered, centered)
+        all_pairs = torch.einsum("ab,ba->", summed, summed)
+        return (all_pairs - self_pairs) / (n ** 2)
 
 
 def pairwise_hsic_rff(R: torch.Tensor, sigma: Optional[float] = None,

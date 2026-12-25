@@ -65,8 +65,8 @@ def test_rff_detects_dependence():
 def test_rff_symmetry():
     """Column-permutation behaviour of the pairwise HSIC estimators.
 
-    The EXACT estimator sums HSIC over all unordered coordinate pairs, so it
-    is bitwise invariant under a column permutation.
+    The exact estimator is mathematically permutation invariant; fp32
+    reductions can differ by roundoff when the summation order changes.
 
     The RFF estimator draws an independent feature bank per column
     (``W`` of shape (p, D)), so a permutation re-assigns those draws: at
@@ -84,8 +84,8 @@ def test_rff_symmetry():
 
     exact1 = pairwise_hsic_exact(R, sigma=sigma).item()
     exact2 = pairwise_hsic_exact(R[:, perm], sigma=sigma).item()
-    assert exact1 == exact2, (
-        f"exact HSIC must be bitwise permutation invariant: {exact1} vs {exact2}"
+    assert abs(exact1 - exact2) < 1e-6, (
+        f"exact HSIC changed beyond fp32 roundoff: {exact1} vs {exact2}"
     )
 
     D = 1024
