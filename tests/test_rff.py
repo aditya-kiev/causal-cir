@@ -16,6 +16,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from losses.hsic import pairwise_hsic_exact, pairwise_hsic_rff
 
 
+def test_lazy_rff_features_round_trip_into_fresh_module():
+    from losses.hsic import PairwiseHSICRFF
+    x = torch.randn(16, 4)
+    original = PairwiseHSICRFF(n_features=32)
+    expected = original(x)
+    restored = PairwiseHSICRFF(n_features=32)
+    restored.load_state_dict(original.state_dict())
+    assert torch.equal(restored._W, original._W)
+    assert torch.equal(restored._b, original._b)
+    assert torch.allclose(restored(x), expected)
+
+
 def test_rff_convergence():
     """As D grows, RFF HSIC should approach exact HSIC."""
     n, p = 64, 3

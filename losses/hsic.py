@@ -179,6 +179,17 @@ class PairwiseHSICRFF(torch.nn.Module):
         self._W = W.to(device)
         self._b = b.to(device)
 
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        # None-valued lazy buffers cannot accept tensors through PyTorch's
+        # normal loader. Materialize their shapes before restoring a checkpoint.
+        for name in ("_W", "_b"):
+            key = prefix + name
+            if getattr(self, name) is None and key in state_dict:
+                setattr(self, name, torch.empty_like(state_dict[key]))
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
+
     def forward(self, R: torch.Tensor) -> torch.Tensor:
         with torch.autocast(device_type=R.device.type, enabled=False):
             X, bandwidths = _prepare(R, self.sigma)
