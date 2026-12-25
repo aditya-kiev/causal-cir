@@ -303,6 +303,14 @@ def test_one_epoch_run_writes_final_metrics(tmp_path):
     main(cfg)
     assert metrics_path.read_bytes() == original
     metrics_path.unlink()
+    config_path = tmp_path / "smoke_c" / "config.json"
+    saved_config = config_path.read_bytes()
+    old_lr = cfg.lr
+    cfg.lr *= 2
+    with pytest.raises(ValueError, match="configuration"):
+        main(cfg)
+    assert config_path.read_bytes() == saved_config
+    cfg.lr = old_lr
     main(cfg)
     recovered = json.loads(metrics_path.read_text())
     assert recovered["completed"] and recovered["epochs_run"] == 1

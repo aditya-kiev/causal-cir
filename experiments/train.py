@@ -843,8 +843,23 @@ def main(cfg: TrainConfig):
             print(f"Completed run found; preserving {existing_metrics}")
             return
 
-    with open(output_dir / "config.json", "w") as f:
-        json.dump(asdict(cfg), f, indent=2, default=str)
+    config_path = output_dir / "config.json"
+    expected_config = asdict(cfg)
+    if cfg.resume and not find_latest_ckpt(cfg, output_dir):
+        raise ValueError("Cannot resume: no checkpoint exists for this run")
+    if config_path.exists():
+        with config_path.open() as f:
+            previous_config = json.load(f)
+        comparable = dict(expected_config)
+        previous_config.pop("resume", None)
+        comparable.pop("resume", None)
+        if previous_config != comparable:
+            raise ValueError("Existing run configuration does not match the request")
+        if not cfg.resume:
+            raise ValueError("Existing run directory requires explicit resume")
+    else:
+        with config_path.open("w") as f:
+            json.dump(expected_config, f, indent=2, default=str)
 
     # Data
     (scm, train_loader, probe_train_loader, corr_loader, uncorr_loader,
@@ -885,6 +900,12 @@ def main(cfg: TrainConfig):
         if ckpt.get("selection_criterion") != "val_ntxent_v1":
             raise ValueError("Checkpoint uses an incompatible or unknown selection criterion; "
                              "start a new run directory rather than resuming it.")
+        saved_config = dict(ckpt.get("config", {}))
+        expected_checkpoint_config = asdict(cfg)
+        saved_config.pop("resume", None)
+        expected_checkpoint_config.pop("resume", None)
+        if saved_config != expected_checkpoint_config:
+            raise ValueError("Checkpoint configuration does not match the request")
         encoder.load_state_dict(ckpt["encoder_state_dict"])
         if isinstance(loss_fn, torch.nn.Module) and "loss_state_dict" in ckpt:
             loss_fn.load_state_dict(ckpt["loss_state_dict"])
