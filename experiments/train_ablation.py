@@ -3,12 +3,13 @@ import argparse
 import csv
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from experiments.configs import get_config
-from experiments.train import main as train_main
+from experiments.train import main as train_main, find_latest_ckpt
 
 
 def ladder_configs(base):
@@ -45,22 +46,35 @@ def run_sweep(config, param, values, output_dir, seeds):
                 raise ValueError(f"Unknown config field {param}")
             setattr(cfg, param, value)
             cfg.seed, cfg.output_dir = seed, str(root)
+            cfg.selection_only = True
             cfg.run_name = f"{cfg.method}_{param}={value}_seed={seed}"
-            train_main(cfg)
-            data = json.loads((root / cfg.run_name / "metrics.json").read_text())
+            run_dir = root / cfg.run_name
+            config_path, metrics_path = run_dir / "config.json", run_dir / "metrics.json"
+            if run_dir.exists():
+                if not config_path.exists():
+                    raise RuntimeError(f"Refusing to overwrite incomplete run without config: {run_dir}")
+                previous = json.loads(config_path.read_text())
+                expected = asdict(cfg)
+                previous.pop("resume", None)
+                expected.pop("resume", None)
+                if previous != expected:
+                    raise RuntimeError(f"Run configuration mismatch: {run_dir}")
+            data = json.loads(metrics_path.read_text()) if metrics_path.exists() else {}
+            if not data.get("completed"):
+                cfg.resume = bool(find_latest_ckpt(cfg, run_dir))
+                if run_dir.exists() and not cfg.resume:
+                    raise RuntimeError(f"Incomplete run has no resumable checkpoint: {run_dir}")
+                train_main(cfg)
+                data = json.loads(metrics_path.read_text())
             final = data["final"]
-            rows.append(dict(method=cfg.method, parameter=param, value=value, seed=seed,
-                val_loss=final["eval_loss"], **{k: v for k, v in final.get("itg", {}).items()
-                                               if k.startswith("acc_")}))
+            rows.append(dict(dataset=f"scm_{cfg.scm_name}" if cfg.dataset == "scm" else cfg.dataset,
+                             method=cfg.method, parameter=param, value=value,
+                             coefficient=value, seed=seed, val_metric=final["val_metric"]))
     fields = sorted({k for row in rows for k in row})
     with (root / "ablation.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
-    # Select each seed's setting using validation loss only.
-    for seed in seeds:
-        best = min((r for r in rows if r["seed"] == seed), key=lambda r: r["val_loss"])
-        print("Validation selection", seed, best["value"])
     return rows
 
 

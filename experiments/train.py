@@ -442,14 +442,16 @@ def build_dataloaders(cfg: TrainConfig):
         train_loader = DataLoader(train_dataset, **train_kwargs)
 
         # Correlated / uncorrelated test sets (single view, normalized)
-        corr_base = ColoredMNIST(
-            root=cfg.data_root, split="test",
-            p_corr=cfg.colored_mnist_p_corr, seed=cfg.seed + 1,
-        )
-        uncorr_base = ColoredMNIST(root=cfg.data_root, split="test", p_corr=0.0, seed=cfg.seed + 2)
-        anti_base = ColoredMNIST(root=cfg.data_root, split="test", p_corr=0.0, seed=cfg.seed + 3, mode="anti")
-        corr_loader = {name: DataLoader(NormalizedViewDataset(ds, eval_transform), **eval_kwargs)
-                       for name, ds in (("corr", corr_base), ("interv", uncorr_base), ("anti", anti_base))}
+        corr_loader = None
+        if not cfg.selection_only:
+            corr_base = ColoredMNIST(
+                root=cfg.data_root, split="test",
+                p_corr=cfg.colored_mnist_p_corr, seed=cfg.seed + 1,
+            )
+            uncorr_base = ColoredMNIST(root=cfg.data_root, split="test", p_corr=0.0, seed=cfg.seed + 2)
+            anti_base = ColoredMNIST(root=cfg.data_root, split="test", p_corr=0.0, seed=cfg.seed + 3, mode="anti")
+            corr_loader = {name: DataLoader(NormalizedViewDataset(ds, eval_transform), **eval_kwargs)
+                           for name, ds in (("corr", corr_base), ("interv", uncorr_base), ("anti", anti_base))}
         uncorr_loader = None
 
         eval_loader = build_eval_contrastive_loader(
@@ -462,8 +464,6 @@ def build_dataloaders(cfg: TrainConfig):
                                        resolution=cfg.resolution)
         val_pil = WaterbirdsWrapper(root=cfg.data_root, split="val", augment=None,
                                     resolution=cfg.resolution)
-        test_dataset = WaterbirdsWrapper(root=cfg.data_root, split="test", augment=False,
-                                         resolution=cfg.resolution)
         train_transform = build_contrastive_transform(
             "waterbirds", cfg.resolution, aug_strength=cfg.aug_strength
         )
@@ -479,7 +479,11 @@ def build_dataloaders(cfg: TrainConfig):
                               resolution=cfg.resolution),
             **eval_kwargs,
         )
-        corr_loader = {"test": DataLoader(test_dataset, **eval_kwargs)}
+        corr_loader = None
+        if not cfg.selection_only:
+            test_dataset = WaterbirdsWrapper(root=cfg.data_root, split="test", augment=False,
+                                             resolution=cfg.resolution)
+            corr_loader = {"test": DataLoader(test_dataset, **eval_kwargs)}
         uncorr_loader = None
         eval_loader = build_eval_contrastive_loader(
             val_pil, train_transform, cfg.batch_size,
@@ -775,6 +779,39 @@ def json_safe(value):
     return value
 
 
+def selection_metric(cfg, encoder, scm, probe_train_loader, device):
+    """Compute the preregistered selection statistic without reading test data."""
+    if cfg.dataset == "scm":
+        result = average_causal_sensitivity(
+            encoder, scm, n_samples=cfg.acs_n_samples, delta=cfg.acs_delta,
+            device=device, representation=cfg.acs_on, references=False,
+            target="nuisance", seed=cfg.seed + 100000)
+        return float(result["acs"])
+    kwargs = dict(batch_size=cfg.batch_size, shuffle=False, num_workers=cfg.num_workers,
+                  pin_memory=device.type == "cuda")
+    if cfg.dataset == "colored_mnist":
+        base = ColoredMNIST(root=cfg.data_root, split="train", p_corr=0.0,
+                            seed=cfg.seed + 100000, download=False)
+        n_val = min(int(cfg.cmnist_val_size), len(base))
+        if not n_val:
+            raise ValueError("interventional validation split is empty")
+        indices = torch.randperm(len(base), generator=_loader_generator(7))[:n_val].tolist()
+        dataset = NormalizedViewDataset(Subset(base, indices), build_eval_transform("colored_mnist"))
+        loader = DataLoader(dataset, **kwargs)
+        result = invariance_to_spurious_correlation(
+            encoder, probe_train_loader, {"corr": loader, "interv": loader},
+            device=device, C=cfg.itg_C, seed=cfg.seed)
+        return float(result["acc_interv"])
+    if cfg.dataset == "waterbirds":
+        dataset = WaterbirdsWrapper(root=cfg.data_root, split="val", augment=False,
+                                    resolution=cfg.resolution)
+        result = invariance_to_spurious_correlation(
+            encoder, probe_train_loader, {"test": DataLoader(dataset, **kwargs)},
+            device=device, C=cfg.itg_C, seed=cfg.seed, waterbirds=True)
+        return float(result["acc_worst_group"])
+    raise ValueError(f"unknown dataset for selection: {cfg.dataset}")
+
+
 def main(cfg: TrainConfig):
     set_seed(cfg.seed)
     device = torch.device(cfg.device if torch.cuda.is_available() else "cpu")
@@ -1012,6 +1049,16 @@ def main(cfg: TrainConfig):
         "best_loss": None if best_loss == float("inf") else best_loss,
         "best_loss_epoch": best_loss_epoch,
     }
+    if cfg.selection_only:
+        final_block["val_metric"] = selection_metric(cfg, encoder, scm, probe_train_loader, device)
+        final_block["report_epoch"] = best_loss_epoch if reported_from.startswith("best_val") else epoch
+        final_block["report_at"] = reported_from
+        payload = dict(history, completed=True, final=final_block,
+                       meta={**meta, "wall_clock_seconds": time.time() - run_started},
+                       epochs_run=len(history["train_loss"]), early_stopped=early_stopped)
+        with open(output_dir / "metrics.json", "w") as f:
+            json.dump(payload, f, indent=2, default=str)
+        return
     if eval_loader is not None:
         final_block["eval_loss"] = evaluate(
             encoder, loss_fn, eval_loader, device, use_amp=use_amp

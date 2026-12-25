@@ -105,6 +105,8 @@ class TrainConfig:
     # Which epoch's model the FINAL reported metrics come from:
     # "best_val" (load best.pt, the min held-out contrastive loss epoch) or "last".
     report_at: str = "best_val"
+    # Sweep runs write validation metrics only; never evaluate the test split.
+    selection_only: bool = False
 
     # Hardware
     device: str = "cuda"
