@@ -792,6 +792,20 @@ def main(cfg: TrainConfig):
     output_dir = Path(cfg.output_dir) / cfg.run_name
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    existing_metrics = output_dir / "metrics.json"
+    if cfg.resume and existing_metrics.exists():
+        with existing_metrics.open() as f:
+            previous_metrics = json.load(f)
+        if previous_metrics.get("completed"):
+            previous_config = previous_metrics.get("meta", {}).get("config", {})
+            expected_config = asdict(cfg)
+            previous_config = {k: v for k, v in previous_config.items() if k != "resume"}
+            expected_config.pop("resume", None)
+            if previous_config != expected_config:
+                raise ValueError("Completed run's configuration does not match the requested resume")
+            print(f"Completed run found; preserving {existing_metrics}")
+            return
+
     with open(output_dir / "config.json", "w") as f:
         json.dump(asdict(cfg), f, indent=2, default=str)
 
@@ -856,20 +870,13 @@ def main(cfg: TrainConfig):
         print(f"Resumed at epoch {start_epoch} (best_loss={best_loss:.4f})")
 
         if start_epoch > cfg.epochs:
-            print(f"Checkpoint already at epoch {start_epoch - 1} >= epochs={cfg.epochs}; nothing to train.")
-            payload = dict(history)
-            payload["meta"] = meta
-            payload["epochs_run"] = len(history.get("train_loss", []))
-            payload["early_stopped"] = bool(history.get("early_stop_epoch"))
-            payload["meta"]["wall_clock_seconds"] = time.time() - run_started
-            with open(output_dir / "metrics.json", "w") as f:
-                json.dump(payload, f, indent=2)
-            return
+            print("Checkpoint reached the epoch budget; completing final diagnostics.")
 
     timing_csv = output_dir / "timing.csv"
     timing_exists = timing_csv.exists()
 
     early_stopped = False
+    epoch = start_epoch - 1
     for epoch in range(start_epoch, cfg.epochs + 1):
         epoch_start = time.time()
         train_loss = train_epoch(

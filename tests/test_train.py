@@ -278,7 +278,7 @@ def test_one_epoch_run_writes_final_metrics(tmp_path):
     cfg.num_workers = 0
     cfg.epochs = 1
     cfg.eval_every = 1
-    cfg.ckpt_every = 1000          # no checkpoints -> exercises report_at fallback
+    cfg.ckpt_every = 1
     cfg.scm_train_size = 8
     cfg.scm_val_size = 4
     cfg.batch_size = 4
@@ -295,3 +295,15 @@ def test_one_epoch_run_writes_final_metrics(tmp_path):
     assert metrics["final"]["acs"]["concentration"] >= 0
     assert (tmp_path / "smoke_c" / "config.json").exists()
     assert (tmp_path / "smoke_c" / "metadata.json").exists()
+    # A completed rerun must not replace the final metrics. If a session died
+    # after the last checkpoint but before finalization, it must finalize it.
+    metrics_path = tmp_path / "smoke_c" / "metrics.json"
+    original = metrics_path.read_bytes()
+    cfg.resume = True
+    main(cfg)
+    assert metrics_path.read_bytes() == original
+    metrics_path.unlink()
+    main(cfg)
+    recovered = json.loads(metrics_path.read_text())
+    assert recovered["completed"] and recovered["epochs_run"] == 1
+    assert "acs_nuisance" in recovered["final"]
