@@ -244,6 +244,10 @@ class ColoredMNIST(Dataset):
             raise ValueError(
                 f"split must be one of {sorted(SPLIT_SEED_OFFSETS)}, got {split!r}"
             )
+        if mode not in ("default", "anti"):
+            raise ValueError("mode must be 'default' or 'anti'")
+        if mode == "anti" and p_corr != 0.0:
+            raise ValueError("anti mode requires p_corr=0.0")
         self.p_corr = p_corr
         self.split = split
         self.seed = int(seed)
@@ -261,9 +265,15 @@ class ColoredMNIST(Dataset):
         # Precomputed spurious tint index per sample — the whole point of D1:
         # no RNG runs at __getitem__ time, so the assignment for a given
         # (seed, split, index) is identical no matter how/when it is read.
-        self._spurious = assign_spurious_labels(
-            self._mnist.targets, p_corr, self.effective_seed
-        )
+        if mode == "anti":
+            labels = np.asarray(self._mnist.targets, dtype=np.int64)
+            # Each of the nine non-label tints is equally likely.
+            draw = np.random.RandomState(self.effective_seed).randint(1, NUM_CLASSES, len(labels))
+            self._spurious = (labels + draw) % NUM_CLASSES
+        else:
+            self._spurious = assign_spurious_labels(
+                self._mnist.targets, p_corr, self.effective_seed
+            )
         # Cache of decoded+resized (but NOT tinted) grayscale tensors, built
         # lazily on first access. None of the decode/resize/ToTensor work is
         # random or epoch-dependent, so it only ever needs to happen once.

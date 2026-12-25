@@ -118,6 +118,25 @@ def test_assign_spurious_labels_rejects_invalid_p_corr():
         assign_spurious_labels([0, 1], p_corr=1.5, seed=0)
 
 
+def test_anti_environment_has_no_label_tint_matches(monkeypatch):
+    import data.colored_mnist as module
+
+    class FakeMNIST:
+        def __init__(self, **kwargs):
+            self.targets = torch.tensor(_synthetic_labels(1000))
+
+        def __len__(self):
+            return len(self.targets)
+
+    monkeypatch.setattr(module, "MNIST", FakeMNIST)
+    a = ColoredMNIST(split="test", p_corr=0.0, seed=7, download=False, mode="anti")
+    b = ColoredMNIST(split="test", p_corr=0.0, seed=7, download=False, mode="anti")
+    assert np.array_equal(a.spurious_labels, b.spurious_labels)
+    assert np.all(a.spurious_labels != a._mnist.targets.numpy())
+    with pytest.raises(ValueError, match="mode"):
+        ColoredMNIST(split="test", download=False, mode="invalid")
+
+
 # --------------------------------------------------------------------------
 # D2 — environment structure (pure, no dataset)
 # --------------------------------------------------------------------------
