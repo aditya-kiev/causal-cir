@@ -1,16 +1,13 @@
 \documentclass[10pt]{article}
-\ifdefined\arxivversion
-  \usepackage[preprint]{tmlr}
-\else
-  \usepackage{tmlr}
-\fi
+\usepackage[preprint]{tmlr}
 \usepackage{amsmath,amssymb,amsthm,booktabs,hyperref,tikz}
 \newtheorem{proposition}{Proposition}
 \newcommand{\TBD}{\textbf{TBD}}
-\title{Residual Independence Regularization for Axis-Aligned Contrastive Representations}
-\author{\name Anonymous authors}
+\title{Contrastive Causal Representation Learning via Residual Independence Regularization}
+\author{\name Aditya Jha}
 \begin{document}
 \maketitle
+\begin{center}\textbf{Working draft: empirical study not yet completed}\end{center}
 \begin{abstract}
 Contrastive learning aligns representations of augmented views, but an
 inner-product objective alone does not identify a preferred coordinate system.
@@ -46,10 +43,17 @@ augmentation-varied and shared factors. Quantitative findings remain \TBD.
 \section{Related work}
 SimCLR demonstrates the importance of augmentations and projection heads in
 contrastive learning \citep{chen2020}. Barlow Twins reduces redundancy using
-a cross-correlation objective between views \citep{zbontar2021}. CIR instead
+a cross-correlation objective between views \citep{zbontar2021}; VICReg combines
+invariance, variance and covariance terms \citep{bardes2022}. CIR instead
 targets dependence among coordinates of the within-pair difference. This
 distinction does not by itself establish an empirical advantage: it must be
 tested against marginal independence and residual covariance controls.
+The role of inductive assumptions is important: unsupervised disentanglement
+cannot in general be identified without suitable biases on the model and data
+\citep{locatello2019}. CIR is also distinct from CIRCE, which uses regression
+residuals to encourage conditional invariance with respect to an observed
+distractor and target \citep{pogodin2023}; subtracting a pair mean is not
+itself a general conditional-independence test.
 
 \section{Method}
 Let $z_1,z_2\in\mathbb R^p$ be projection-head outputs for two views of the
@@ -70,7 +74,7 @@ For a kernel Gram matrix $K_j$ on coordinate $j$ and
 $H=I-\mathbf1\mathbf1^\top/n$, the biased estimate is
 $n^{-2}\operatorname{tr}(K_jHK_kH)$. We use Gaussian kernels with detached
 per-coordinate median pairwise-distance bandwidths. Random Fourier features
-approximate these kernels in training; exact kernels provide a reference.
+approximate these kernels in training \citep{rahimi2007}; exact kernels provide a reference.
 Collapsed coordinates require explicit handling because their bandwidth is
 zero. A small penalty alone can indicate either independence or collapse, so
 residual magnitude is reported alongside dependence.
@@ -153,4 +157,53 @@ the evidence needed to assess its practical effect remains outstanding.
 The pre-registration and its commit identifier will be inserted after the
 selection pipeline is verified and the plan is frozen. Implementation and
 dataset definitions must be checked against the exact run manifest.
+
+\section{Estimator and interpretation}
+For a batch of $n$ residuals and coordinate-specific feature matrices
+$\Phi_j\in\mathbb{R}^{n\times D}$, let $\Psi_j=H\Phi_j$. The random-feature
+approximation to the ordered-pair penalty is
+\[
+ n^{-2}\sum_{j\ne k}\lVert\Psi_j^\top\Psi_k\rVert_F^2.
+\]
+It can be evaluated through sample-space Gram matrices
+$G_j=\Psi_j\Psi_j^\top$: the numerator is
+$\lVert\sum_jG_j\rVert_F^2-\sum_j\lVert G_j\rVert_F^2$.
+This identity specifies the normalization and avoids constructing the full
+matrix of pairwise feature cross-products. Kernel bandwidths are estimated
+separately for coordinates; their estimates and random-feature approximation
+must be recorded with the run configuration. Because both $r$ and $-r$ occur
+in the stack, the effective sample is not twice as large as the number of
+independent pairs.
+
+\section{Synthetic environments}
+The implementation defines three generators with eight observed latent
+coordinates and a fixed, randomly initialized decoder. The independent
+generator draws the shared parent coordinates and augmentation-varied
+coordinates independently. In the chain generator, later coordinates depend
+linearly on earlier coordinates and exogenous noise. In the confounded
+generator, two observed coordinates receive a common latent influence.
+The current default confounded pair overlaps both designated parent
+coordinates; results from this design must not be described as if one member
+were necessarily an unrelated nuisance. In every case the renderer seed is
+held fixed across model seeds. The study must specify whether interventions
+are direct shifts or propagated through structural equations.
+
+\section{Evaluation and reporting}
+For each run the representation is fixed before a linear probe is fitted on
+the correlated training environment. Let $a_{\rm corr}$ denote accuracy in
+the correlated evaluation environment and $a_{\rm int}$ accuracy in an
+interventional environment. The transfer gap is
+$100(a_{\rm corr}-a_{\rm int})/a_{\rm corr}$ when the denominator is positive.
+The score depends on the probe, data split and environments; it is not a
+direct measure of causal identification. For Waterbirds, group-wise accuracy
+should accompany aggregate accuracy. Hyperparameter selection must use
+validation data rather than test outcomes, and the interventional Colored
+MNIST validation environment should be described as an oracle assumption.
+
+\section{Pending empirical evidence}
+The current repository does not contain a complete set of the planned
+multi-seed experiments. Consequently this manuscript reports no numerical
+comparisons, significance claims, or performance rankings. Before empirical
+claims can be added, the final configurations, seed-level metrics, failures,
+selection records and generated tables must be checked together.
 \end{document}
