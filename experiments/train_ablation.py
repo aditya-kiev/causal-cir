@@ -38,6 +38,25 @@ def run_sweep(config, param, values, output_dir, seeds):
     rows = []
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
+    csv_path = root / "ablation.csv"
+    previous_rows = []
+    if csv_path.exists():
+        with csv_path.open(newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            required = {"dataset", "method", "parameter", "value", "seed", "val_metric", "run_name"}
+            if not required.issubset(reader.fieldnames or []):
+                raise ValueError("Existing ablation CSV lacks run provenance; use a new output directory")
+            previous_rows = list(reader)
+        for row in previous_rows:
+            name = row["run_name"]
+            if Path(name).name != name:
+                raise ValueError("Invalid run name in existing ablation CSV")
+            path = root / name / "metrics.json"
+            if not path.exists():
+                raise ValueError(f"Missing metrics for existing ablation row: {name}")
+            recorded = json.loads(path.read_text())
+            if not recorded.get("completed") or float(row["val_metric"]) != float(recorded["final"]["val_metric"]):
+                raise ValueError(f"Existing ablation row disagrees with metrics: {name}")
     for value in values:
         for seed in seeds:
             import copy
@@ -47,7 +66,8 @@ def run_sweep(config, param, values, output_dir, seeds):
             setattr(cfg, param, value)
             cfg.seed, cfg.output_dir = seed, str(root)
             cfg.selection_only = True
-            cfg.run_name = f"{cfg.method}_{param}={value}_seed={seed}"
+            dataset = f"scm_{cfg.scm_name}" if cfg.dataset == "scm" else cfg.dataset
+            cfg.run_name = f"{cfg.method}_{dataset}_{param}={value}_seed={seed}"
             run_dir = root / cfg.run_name
             config_path, metrics_path = run_dir / "config.json", run_dir / "metrics.json"
             if run_dir.exists():
@@ -67,14 +87,21 @@ def run_sweep(config, param, values, output_dir, seeds):
                 train_main(cfg)
                 data = json.loads(metrics_path.read_text())
             final = data["final"]
-            rows.append(dict(dataset=f"scm_{cfg.scm_name}" if cfg.dataset == "scm" else cfg.dataset,
+            rows.append(dict(dataset=dataset,
                              method=cfg.method, parameter=param, value=value,
-                             coefficient=value, seed=seed, val_metric=final["val_metric"]))
-    fields = sorted({k for row in rows for k in row})
-    with (root / "ablation.csv").open("w", newline="") as f:
+                             coefficient=value, seed=seed, val_metric=final["val_metric"],
+                             run_name=cfg.run_name))
+    # Rebuild from validated previous rows and this invocation, retaining
+    # one row per cell even when a completed invocation is repeated.
+    merged = {}
+    for row in previous_rows + rows:
+        key = tuple(str(row[k]) for k in ("dataset", "method", "parameter", "value", "seed"))
+        merged[key] = row
+    fields = ["dataset", "method", "parameter", "value", "coefficient", "seed", "val_metric", "run_name"]
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(merged.values())
     return rows
 
 

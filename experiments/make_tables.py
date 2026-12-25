@@ -47,10 +47,10 @@ def make_tables(results_dir, out_dir):
             ab = list(csv.DictReader(f))
     else:
         ab = []
-    lines = [slash + "begin{tabular}{lll}", "Method & Value & Validation loss " + slash * 2, slash + "hline"]
+    lines = [slash + "begin{tabular}{lll}", "Method & Value & Validation score " + slash * 2, slash + "hline"]
     lines += ["TODO & TODO & TODO " + slash * 2] if not ab else [
         str(r.get("method", "TODO")).replace("_", slash + "_") + " & " +
-        str(r.get("value", "TODO")) + " & " + str(r.get("val_loss", "TODO")) + " " + slash * 2 for r in ab]
+        str(r.get("value", "TODO")) + " & " + str(r.get("val_metric", "TODO")) + " " + slash * 2 for r in ab]
     (out / "table2_ablation.tex").write_text("\n".join(lines + [slash + "end{tabular}"]), encoding="utf8")
     git = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
     manifest = dict(commit=git.stdout.strip() if git.returncode == 0 else None,

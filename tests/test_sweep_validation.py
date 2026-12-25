@@ -1,3 +1,4 @@
+import csv
 import json
 import torch
 
@@ -90,3 +91,20 @@ def test_scm_selection_only_finishes_with_validation_metric(tmp_path):
     assert payload["completed"]
     assert 0 <= payload["final"]["val_metric"] <= 1
     assert "itg" not in payload["final"] and "acs" not in payload["final"]
+
+
+def test_sweep_csv_preserves_earlier_invocations(tmp_path, monkeypatch):
+    cfg = get_config("config_cir_scm_a")
+
+    def fake_train(run):
+        path = tmp_path / run.run_name
+        path.mkdir()
+        (path / "metrics.json").write_text(json.dumps({"completed": True,
+                                                       "final": {"val_metric": 0.5}}))
+
+    monkeypatch.setattr(train_ablation, "train_main", fake_train)
+    train_ablation.run_sweep(cfg, "hsic_lambda", [0.01], tmp_path, [0])
+    train_ablation.run_sweep(cfg, "hsic_lambda", [0.1], tmp_path, [0])
+    with (tmp_path / "ablation.csv").open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert {float(row["coefficient"]) for row in rows} == {0.01, 0.1}

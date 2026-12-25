@@ -4,9 +4,53 @@ import argparse
 import csv
 import json
 import math
+import sys
 from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 FIELDS = ("dataset", "method", "coefficient", "seed", "val_metric")
+_SCM_DATASETS = {"scm_independent", "scm_causal_chain", "scm_confounded"}
+
+
+def validate_complete_sweep(rows):
+    """Reject final selection unless every preregistered coefficient and seed exists."""
+    from experiments.configs import get_config
+
+    groups = defaultdict(list)
+    for row in rows:
+        if any(field not in row for field in FIELDS):
+            raise ValueError("sweep is missing required validation fields")
+        groups[(row["dataset"], row["method"])].append(row)
+    if not groups:
+        raise ValueError("cannot select from an empty sweep")
+    defaults = get_config("config_cir_cmnist")
+    for (dataset, method), group in groups.items():
+        if dataset in _SCM_DATASETS:
+            seeds = set(range(5))
+        elif dataset == "colored_mnist":
+            seeds = set(range(3))
+        elif dataset == "waterbirds":
+            seeds = set(range(2))
+        else:
+            raise ValueError(f"Unknown preregistered dataset {dataset!r}")
+        if method in ("cir", "resid_cov", "simclr_marginal"):
+            grid = (0.005, 0.01, 0.05, 0.1, 0.5)
+        elif method in ("barlow_twins", "vicreg"):
+            center = defaults.bt_lambd if method == "barlow_twins" else defaults.vicreg_cov_coeff
+            grid = tuple(center * multiplier for multiplier in (0.01, 0.1, 1, 10, 100))
+        else:
+            raise ValueError(f"No registered coefficient sweep for {method!r}")
+        observed = defaultdict(list)
+        for row in group:
+            coefficient, seed = float(row["coefficient"]), int(row["seed"])
+            matches = [value for value in grid if math.isclose(coefficient, value, rel_tol=1e-12, abs_tol=1e-14)]
+            if len(matches) != 1:
+                raise ValueError(f"Unexpected coefficient outside registered grid for {dataset}/{method}")
+            observed[matches[0]].append(seed)
+        if any(set(observed[value]) != seeds or len(observed[value]) != len(seeds) for value in grid):
+            raise ValueError(f"Incomplete grid or seed set for {dataset}/{method}")
 
 
 def select(rows):
@@ -50,7 +94,9 @@ def main():
         reader = csv.DictReader(handle)
         if not set(FIELDS).issubset(reader.fieldnames or []):
             raise ValueError("missing required validation columns")
-        selected = select([{key: row[key] for key in FIELDS} for row in reader])
+        rows = [{key: row[key] for key in FIELDS} for row in reader]
+    validate_complete_sweep(rows)
+    selected = select(rows)
     with open(args.output, "w", encoding="utf-8") as handle:
         json.dump(selected, handle, indent=2, allow_nan=False)
 

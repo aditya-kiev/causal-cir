@@ -90,10 +90,17 @@ def _collect_repro_meta(cfg) -> dict:
         wilds_version = wilds.__version__
     except Exception:
         wilds_version = None
-    dirty = subprocess.run(
-        ["git", "diff", "--quiet"], cwd=Path(__file__).resolve().parent.parent,
-        timeout=5,
-    ).returncode != 0
+    try:
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
+            cwd=Path(__file__).resolve().parent.parent, capture_output=True,
+            text=True, timeout=5,
+        )
+        dirty = bool(status.stdout.strip()) if status.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        # Unknown is distinct from clean: do not lose a run or misreport its
+        # provenance when the filesystem or Git is temporarily unavailable.
+        dirty = None
     return {
         "git_commit": _git_commit_hash(),
         "git_dirty": dirty,

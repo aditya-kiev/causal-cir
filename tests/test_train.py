@@ -76,6 +76,22 @@ def test_cli_registry_choices():
         assert parse_cli(["--config", name]).dataset == get_config(name).dataset
 
 
+def test_metadata_records_unknown_when_git_status_times_out(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    from experiments import train
+
+    def fake_run(args, **kwargs):
+        if args[1] == "status":
+            raise subprocess.TimeoutExpired(args, 5)
+        return SimpleNamespace(returncode=0, stdout="abc123\n")
+
+    monkeypatch.setattr(train.subprocess, "run", fake_run)
+    metadata = train._collect_repro_meta(get_config("config_cir_scm_a"))
+    assert metadata["git_commit"] == "abc123"
+    assert metadata["git_dirty"] is None
+
+
 # ---------------------------------------------------------------------------
 # Dataloaders / eval
 # ---------------------------------------------------------------------------
