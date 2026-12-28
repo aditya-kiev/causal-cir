@@ -1,77 +1,26 @@
-# Conditional Independence Regularization for Contrastive Representation Learning
+# CIR: residual independence in contrastive learning
 
-CIR adds pairwise HSIC on paired-view residual coordinates to NT-Xent.
-The default residual stack contains a view's deviation from the pair mean
-and its negative. The single-residual variant is available for comparison.
+CIR adds pairwise Gaussian-kernel HSIC on paired-view residual coordinates to NT-Xent. This repository is an experimental implementation and archival technical note, not evidence of causal identification or downstream improvements. The associated current research direction is theoretical; no valid full experimental results are reported.
 
-## Install
+## Setup
 
-Use Python 3.10 or newer. Install the appropriate PyTorch and torchvision
-builds for your hardware, then run
+Use Python 3.10 or later and install the appropriate PyTorch and torchvision builds for your hardware.
 
-~~~bash
+```sh
 pip install -e ".[dev]"
-pip install -e ".[waterbirds]"
-pytest -q -m "not slow"
-~~~
+pytest -q tests/test_hsic.py
+```
 
-Waterbirds requires the optional WILDS package and locally prepared data.
-MNIST is downloaded on first use.
+Waterbirds additionally requires `pip install -e ".[waterbirds]"` and the dataset. The training scripts are research prototypes; no full benchmark run is required to understand the theory.
 
-## Data and evaluation
+## Objective and limitations
 
-The three synthetic benchmarks share a seeded frozen renderer. Paired views
-preserve causal parents and resample nuisance noise. The default nuisance
-distribution is unit-variance Laplace. ACS matches causal latents to
-representation coordinates using sensitivities over all latents. It averages
-the products of concentration and selectivity. Encoder and projection scores
-and calibration references are recorded at final evaluation. Chain scores
-also include propagated interventions.
+The default residual stack contains the half-difference of two views and its negative. It does not provide twice as many independent pairs. The loss sums HSIC over ordered unequal coordinates, with a median bandwidth per nonconstant coordinate (range fallback when the median is zero). A numerical bandwidth floor may break exact scale invariance. The penalty is unconditional independence of residual coordinates, not conditional independence of the original representation.
 
-Colored MNIST uses ten fixed hues. Each image receives a seeded tint once.
-The training set is partitioned into training and held-out validation images.
-The test environments use correlated tints, independent uniform tints and
-opposite-class tints respectively. The probability of the class tint is
-p_corr + (1 - p_corr)/10. All encoder inputs use ImageNet normalization.
+`baselines/circe.py` is a paired-view prediction baseline retained under its legacy API name. It is not an implementation of the published CIRCE method. No comparison to published CIRCE is claimed.
 
-Waterbirds probes are trained on the training split and evaluated on the test
-split. Majority examples have label equal to background. Minority examples
-have different labels and backgrounds. Metrics include average and worst-group
-accuracy and the relative majority-to-minority accuracy drop.
+## Research status
 
-ITG is 100 * (acc_corr - acc_interv) / max(acc_corr, 1e-8).
-The probe standardizes features using training statistics. Test data is
-reserved for evaluation. Model selection uses held-out two-view total loss.
+Values from the earlier benchmark tables and invalid protocols must not be used. The model selection code selects by held-out unregularized NT-Xent. Synthetic, Colored MNIST and Waterbirds scripts are retained for future validation; neither performance nor causal recovery has been established. The default regularization coefficient is a configuration choice, not a validated sweep result.
 
-## Commands
-
-~~~bash
-python experiments/train.py --config config_cir_scm_c --device cpu
-python experiments/run_table1.py --budget smoke --datasets scm_confounded --methods simclr cir --seeds 0 --output-dir outputs/smoke
-python experiments/run_table1.py --budget full --dry-run
-python experiments/run_table1.py --budget full
-python experiments/evaluate_checkpoint.py --run_dir outputs/RUN_NAME --rep encoder
-python experiments/make_tables.py --results-dir outputs/paper --out-dir paper/tables
-python experiments/train_ablation.py --config config_cir_cmnist --ladder --values 0.01,0.05 --seeds 0 1 2
-python experiments/plot_pareto.py --csv outputs/ablations/ablation.csv --output pareto.pdf
-~~~
-
-The full matrix defaults to six methods, five datasets and seeds 0, 1, 2.
-Completed runs are skipped. Use separate output directories for different
-budgets. Results are aggregated per dataset with sample standard deviations
-over seeds. Table generation emits TODO cells when inputs are absent.
-
-## Known deviations
-
-Waterbirds uses 128-pixel inputs and ImageNet-pretrained ResNet-18 in the
-standard configuration. This reduced resolution limits compute. The CPU smoke
-checks use small CNNs and tiny budgets. No full experiment seeds have been
-run in this audit. The default lambda requires re-tuning after the bandwidth
-correction. The confounded pair overlaps the causal parents by default.
-
-## Status
-
-Results are produced by run_table1.py and kept outside git. Previous results
-from identical views, incorrect bandwidths or mismatched environments are
-invalid for the corrected protocol. Smoke checks verify the pipeline only.
-See docs/AUDIT_FIXES.md and docs/smoke_test_report.md.
+See `paper/main.tex` for the objective and scope, and `HANDOFF.md` for outstanding validation. Historical smoke checks are pipeline checks only.
