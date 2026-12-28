@@ -1,11 +1,11 @@
-"""CIR: Conditional Independence Regularization.
+"""CIR: paired-view residual independence regularization.
 
-This implements the CORRECT definition from Section 5.2 of the paper:
+The ordered-pair penalty is:
 
   R_CIR(R) = sum_{j != k} HSIC(R[:,j], R[:,k])
 
 where R is the matrix of stacked residuals from paired views.
-This is a SUM OVER PAIRS OF COORDINATE-COLUMNS, NOT a single row-wise HSIC.
+The sum is over distinct coordinate columns, not rows. Subtracting views does not establish conditional independence.
 
 Algorithm per batch:
   1. Two augmented views X1, X2 -> encoder -> projection -> h1, h2.

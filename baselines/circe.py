@@ -1,25 +1,7 @@
-"""CIRCE: Conditional Independence Regression-based Contrastive Estimation.
+"""Paired-view prediction and residual-dependence baseline.
 
-Reference:
-  - Pogodin, Deka, Li, Sutherland, Veitch, Gretton. "Efficient Conditionally
-    Invariant Representation Learning." ICLR 2023 (Oral).
-
-CIRCE estimates the conditional independence regularization by first learning
-a conditional mean embedding, then measuring the HSIC of the residuals
-(analogous to CIR but with a learned conditional mean instead of per-pair avg).
-
-Implementation:
-  1. Learn a conditional mean network f(z_i | aug) that predicts one view's
-     embedding from the other view's embedding.
-  2. Residuals: r_i = h_i - f(z_i|aug).
-  3. Apply pairwise-coordinate HSIC (same as CIR) on stacked residuals.
-  4. Unlike the CIR loss which uses a fixed per-pair mean, the conditional
-     mean is trained jointly via an additional MSE term.
-
-This is the method closest to CIR and must be compared head-to-head.
-
-Compared head-to-head in the CIRCE ablation but excluded from Table 1;
-see paper Section 8 for the rationale.
+The legacy CIRCE class name is retained for configuration compatibility.
+This is not the published CIRCE conditional-independence method.
 """
 
 import torch
@@ -45,7 +27,7 @@ class _ConditionalMeanMLP(nn.Module):
 
 
 class CIRCE(nn.Module):
-    """CIRCE regularizer.
+    """Paired prediction residual regularizer (legacy API name).
 
     Trains a conditional mean MLP jointly (via MSE) and penalizes
     residual dependence via pairwise-coordinate HSIC (same as CIR core).
@@ -62,7 +44,7 @@ class CIRCE(nn.Module):
         self.cond_mean = _ConditionalMeanMLP(dim)
 
     def forward(self, z1, z2, h1=None, h2=None):
-        """CIRCE regularization.
+        """Paired prediction residual regularization.
 
         Returns (loss, metrics_dict). The contrastive loss must be added externally.
         """

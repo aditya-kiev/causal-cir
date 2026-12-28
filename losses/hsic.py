@@ -9,8 +9,8 @@ Bandwidth selection (``sigma`` argument / ``sigma_mode`` config):
     for each column j, sigma_j = median of |x_a - x_b| over off-diagonal
     pairs of that column. For large n the pairs are subsampled (a fixed,
     seeded draw of up to ~2048 pairs) so the estimate stays deterministic
-    and cheap. Detached / computed under ``no_grad``; floored at 1e-6 only
-    to avoid division by zero (collapsed columns are dropped instead).
+    and cheap. Detached / computed under ``no_grad``; floored at 1e-6 for numerical stability. Constant columns are dropped;
+    a nonconstant column with zero median uses its range.
   - ``sigma=float`` (config ``sigma_mode="fixed"``): one bandwidth for all
     columns.
 """
@@ -21,10 +21,10 @@ import torch
 
 # Subsample cap for the median heuristic (number of off-diagonal pairs).
 _MAX_MEDIAN_PAIRS = 2048
-# Floor only to avoid zero bandwidths; legitimate sigmas are never clamped up.
+# Numerical floor; exact scale equivariance need not hold near the floor.
 _SIGMA_FLOOR = 1e-6
 # Fixed seed so pair subsampling is deterministic (keeps the estimator
-# exactly scale-equivariant: the same pairs are drawn for the same n).
+# deterministic: the same pairs are drawn for the same n).
 _PAIR_SEED = 12345
 
 
@@ -65,8 +65,8 @@ def _coordinate_bandwidths(R: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]
     """Detached per-column median bandwidths and a mask of valid columns.
 
     For column j: median over off-diagonal pairs of |R[a, j] - R[b, j]|.
-    Columns whose median is 0 (collapsed) are masked out; the rest are
-    floored at ``_SIGMA_FLOOR``.
+    Constant columns are masked out. Nonconstant columns with zero median
+    use their range; retained bandwidths have a numerical floor.
     """
     R32 = R.detach().float()
     n = R32.shape[0]
@@ -77,7 +77,9 @@ def _coordinate_bandwidths(R: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]
         a, b = _sample_pair_indices(n, R.device)
         distances = (R32[a] - R32[b]).abs()  # (P, p)
         sigma = distances.median(dim=0).values
-    valid = sigma > 0
+        span = R32.amax(dim=0) - R32.amin(dim=0)
+        valid = span > 0
+        sigma = torch.where(sigma > 0, sigma, span)
     return sigma.clamp_min(_SIGMA_FLOOR), valid
 
 
@@ -103,7 +105,8 @@ def pairwise_hsic_exact(R: torch.Tensor, sigma: Optional[float] = None) -> torch
     """Sum HSIC over ordered unequal coordinate pairs in fp32.
 
     With ``sigma=None`` each non-collapsed coordinate uses its own detached
-    median absolute pairwise difference. Collapsed coordinates contribute zero.
+    median absolute pairwise difference (range fallback for zero median).
+    Constant coordinates contribute zero.
     """
     with torch.autocast(device_type=R.device.type, enabled=False):
         X, bandwidths = _prepare(R, sigma)

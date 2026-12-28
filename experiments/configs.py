@@ -51,7 +51,7 @@ class TrainConfig:
     hsic_sigma: Optional[float] = None      # None = data-driven bandwidth (see sigma_mode)
     sigma_mode: str = "per_column_median"   # "per_column_median" | "fixed" (uses hsic_sigma)
     cir_residual_mode: str = "stacked_pm"   # "stacked_pm" (paper: [r1; -r1]) | "single" (r1 only)
-    hsic_lambda: float = 0.05               # paper: lambda = 0.05 (from sweep)
+    hsic_lambda: float = 0.05               # configured default; not a validated sweep result
     rff_dim: int = 128                      # paper: RFF dimension D = 128
     bt_lambd: float = 5e-3                  # Barlow Twins off-diag weight
     vicreg_sim_coeff: float = 25.0

@@ -214,3 +214,12 @@ if __name__ == "__main__":
     test_hsic_exact_vs_rff_convergence()
     test_hsic_symmetry()
     print("All HSIC tests passed!")
+
+
+def test_zero_median_sparse_coordinate_is_not_constant():
+    from losses.hsic import _coordinate_bandwidths
+
+    r = torch.tensor([[0., 0.], [0., 0.], [0., 0.], [0., 0.], [2., 0.]])
+    sigma, valid = _coordinate_bandwidths(r)
+    assert valid.tolist() == [True, False]
+    assert sigma[0].item() == 2.0
